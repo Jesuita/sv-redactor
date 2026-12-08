@@ -406,6 +406,24 @@ try {
   await page.waitForSelector("text=quedó borrada");
   check((await fetch(`${BASE}/api/v1/articles`, { headers: { authorization: `Bearer ${apiKey}` } })).status === 401, "borrar la clave corta el acceso");
 
+  // Temas y agenda (etapa 5): la IA propone temas de la zona; escribir uno abre la nota.
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("#propose");
+  await page.click("#propose");
+  await page.waitForSelector("text=la IA propuso 3 temas", { timeout: 30000 });
+  const kinds = await page.$$eval(".topic-kind", (items) => items.map((item) => item.textContent.split(" · ")[0]));
+  check(kinds.join(",") === "Agenda,Actualidad,Servicio" && (await page.locator(".topic-kind:has-text('Agenda ·')").count()) === 1, "la IA propone temas: la agenda primero, con su fecha");
+  await shot(page, "13-temas");
+  await page.click(".topic:has-text('licencia') [data-topic-drop]");
+  await page.waitForFunction(() => document.querySelectorAll(".topic").length === 2);
+  check(true, "descartar un tema");
+  await page.click(".topic:has-text('colectivo') [data-topic-write]");
+  await page.waitForSelector("#title", { timeout: 30000 });
+  check((await page.inputValue("#title")).includes("Tema propuesto"), "escribir un tema abre su nota");
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("#topics");
+  check((await page.locator(".topic").count()) === 1, "el tema escrito sale de la lista");
+
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);
   await carla.waitForSelector(".status:has-text('Publicada')");

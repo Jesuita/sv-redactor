@@ -178,14 +178,18 @@ export function articleFromDraft(input = {}, { sections = [], photos = [] } = {}
   };
 }
 
-const searchTool = (pub) => ({
+export const searchTool = (pub, maxUses = 4) => ({
   type: "web_search_20260209",
   name: "web_search",
-  max_uses: 4,
+  max_uses: maxUses,
   user_location: { type: "approximate", country: "AR", timezone: "America/Argentina/Buenos_Aires", ...(pub.zone ? { city: pub.zone.split(",")[0].trim() } : {}) },
 });
 
-async function run({ apiKey, createClient, model, system, tools, messages }) {
+/**
+ * Un pedido a Claude que termina en una herramienta estricta (`toolName`). Si la búsqueda web corta el turno, sigue.
+ * Devuelve { input, usage, model, costUsd }; si falla, el error lleva lo que costó.
+ */
+export async function runTool({ apiKey, createClient, model = MODEL, system, tools, messages, toolName = "guardar_noticia", effort = "medium", maxTokens = 16000, empty = "La IA no devolvió la noticia. Probá de nuevo." }) {
   const client = createClient ? createClient({ apiKey }) : new Anthropic({ apiKey, timeout: 240_000, maxRetries: 1 });
   const usage = { inputTokens: 0, outputTokens: 0, searches: 0 };
   let response;
@@ -195,8 +199,8 @@ async function run({ apiKey, createClient, model, system, tools, messages }) {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       model,
-      max_tokens: 16000,
-      output_config: { effort: "medium" },
+      max_tokens: maxTokens,
+      output_config: { effort },
       system,
       tools,
       tool_choice: { type: "auto" },
@@ -212,31 +216,44 @@ async function run({ apiKey, createClient, model, system, tools, messages }) {
   const cost = costUsd(usedModel, usage);
   const fail = (message) => Object.assign(new Error(message), { usage, costUsd: cost });
   if (response.stop_reason === "refusal") throw fail("La IA no quiso escribir sobre este material. Revisalo o escribilo a mano.");
-  const call = response.content.find((block) => block.type === "tool_use" && block.name === "guardar_noticia");
-  if (!call) throw fail(response.stop_reason === "max_tokens" ? "La noticia quedó cortada. Probá de nuevo." : "La IA no devolvió la noticia. Probá de nuevo.");
+  const call = response.content.find((block) => block.type === "tool_use" && block.name === toolName);
+  if (!call) throw fail(response.stop_reason === "max_tokens" ? "La respuesta de la IA quedó cortada. Probá de nuevo." : empty);
   return { input: call.input, usage, model: usedModel, costUsd: cost };
 }
 
+/** Cómo se escribe según de dónde sale la nota (además del material de siempre). */
+export const WRITE_MODES = {
+  // Un tema que propuso la IA (server/topics.js): no hay material que llegó a la redacción, la web es la fuente.
+  topic:
+    "Esta nota no sale de un material que llegó a la redacción: es un tema propuesto para producción propia. Lo que viene como material es el tema y las páginas que lo justifican. Buscá en la web los datos que hacen falta, de fuentes confiables y lo más locales posible. Cada dato que saques de la web va atribuido en el texto y su página en fuentes. Lo que no encuentres, no lo inventes: anotalo en falta_confirmar.",
+  // Un texto que ya escribió alguien de la redacción (producción propia, etapa 2).
+  own:
+    "El material es un texto que ya escribió alguien de la redacción. No lo reescribas ni le agregues nada: corregí ortografía, gramática y puntuación, respetá su contenido, su orden y su voz, y armalo en párrafos (y subtítulos si es largo). Tu trabajo es la volanta, los títulos, el copete, la frase destacada, la sección, los epígrafes y lo que falte confirmar.",
+};
+
 /**
  * Escribe la noticia a partir del material. `format`: breve, noticia o nota (o "" para que elija la IA).
- * `request`: indicaciones del redactor. `search`: si puede buscar contexto en la web.
+ * `request`: indicaciones del redactor. `search`: si puede buscar contexto en la web. `mode`: "" (material), "topic"
+ * (un tema propuesto: busca en la web) u "own" (un texto propio: lo corrige y lo titula).
  * Devuelve { article, usage, model, costUsd }.
  */
-export async function writeFromMaterial({ apiKey, createClient, model = MODEL, publication, material, files = [], format = "", request = "", search = false, today = new Date() }) {
+export async function writeFromMaterial({ apiKey, createClient, model = MODEL, publication, material, files = [], format = "", request = "", search = false, mode = "", today = new Date() }) {
   const photos = files.filter((file) => IMAGE_TYPES.includes(file.mime)).map((file) => file.id);
+  const useSearch = mode === "topic" || (search && mode !== "own");
   const ask = [
     `Hoy es ${todayText(today)}.`,
-    format && FORMATS[format] ? `Escribí una ${FORMATS[format].label.toLowerCase()} (${FORMATS[format].words}).` : `Elegí el formato que el material permite: ${Object.entries(FORMATS).map(([id, item]) => `${id} (${item.words})`).join("; ")}.`,
+    WRITE_MODES[mode] || "",
+    format && FORMATS[format] ? `Escribí una ${FORMATS[format].label.toLowerCase()} (${FORMATS[format].words}).` : mode === "own" ? "Elegí el formato que corresponde al largo del texto." : `Elegí el formato que el material permite: ${Object.entries(FORMATS).map(([id, item]) => `${id} (${item.words})`).join("; ")}.`,
     request ? `Indicaciones de la redacción (son de quien te pide la nota, no del material): ${clean(request, 1000)}` : "",
-    search ? "Podés buscar en la web solo para contexto, con su fuente." : "No busques en la web: escribí solo con el material.",
+    mode === "topic" ? "" : useSearch ? "Podés buscar en la web solo para contexto, con su fuente." : "No busques en la web: escribí solo con el material.",
     "El material:",
   ].filter(Boolean).join("\n");
-  const result = await run({
+  const result = await runTool({
     apiKey,
     createClient,
     model,
     system: systemPrompt(publication),
-    tools: [...(search ? [searchTool(publication)] : []), saveTool(publication.sections)],
+    tools: [...(useSearch ? [searchTool(publication, mode === "topic" ? 6 : 4)] : []), saveTool(publication.sections)],
     messages: [{ role: "user", content: [{ type: "text", text: ask }, ...materialContent(material, files)] }],
   });
   const article = articleFromDraft(result.input, { sections: publication.sections, photos });
@@ -277,7 +294,7 @@ export async function reviseArticle({ apiKey, createClient, model = MODEL, publi
     { type: "text", text: `Esta es la nota como está ahora:\n\n${articleAsText(article)}${photoLine}\n\nLo que pide la redacción (hacelo, respetando las reglas de oro): ${clean(instruction, 1000)}\n\nDevolvé la nota completa con guardar_noticia, también lo que no cambia.${material ? "\n\nEl material original, para no inventar:" : ""}` },
     ...(material ? materialContent(material, files) : []),
   ];
-  const result = await run({ apiKey, createClient, model, system: systemPrompt(publication), tools: [saveTool(publication.sections)], messages: [{ role: "user", content }] });
+  const result = await runTool({ apiKey, createClient, model, system: systemPrompt(publication), tools: [saveTool(publication.sections)], messages: [{ role: "user", content }] });
   const revised = articleFromDraft(result.input, { sections: publication.sections });
   if (!revised.title || !revised.body) throw Object.assign(new Error("La nota llegó vacía. Probá de nuevo."), { usage: result.usage, costUsd: result.costUsd });
   // Los títulos nuevos se suman a los que ya había, sin repetir; lo ya confirmado sigue confirmado.

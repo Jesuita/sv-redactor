@@ -103,6 +103,7 @@ export async function renderDesk(main, pub) {
         </div>
         <div class="field"><label for="mrequest">Indicaciones<span class="hint">Por ejemplo: "que arranque por el horario del corte".</span></label><textarea id="mrequest" rows="2" maxlength="1000"></textarea></div>
         <label class="check"><input type="checkbox" id="msearch"> Buscar contexto en la web (antecedentes, quién es quién), siempre con su fuente</label>
+        <label class="check"><input type="checkbox" id="mown"> Es un texto nuestro: que la IA lo corrija y lo titule, sin reescribirlo</label>
       </details>
       <div class="actions">
         <button class="primary" type="submit" data-write ${desk.aiEnabled ? "" : "disabled"}>Escribir la noticia</button>
@@ -110,11 +111,90 @@ export async function renderDesk(main, pub) {
       </div>
       <p class="muted small writing" id="writing" hidden>La IA está escribiendo. Puede tardar hasta un minuto…</p>
     </form>
+    ${topicsCard(pub, desk)}
     ${listCard(pub, "Para revisar", review, "Nada para revisar.")}
     ${listCard(pub, "Borradores", drafts, "No hay borradores.")}
     ${materialCard(pub, desk.materials)}
     ${listCard(pub, "Publicadas", published, "Todavía no hay notas publicadas.")}`;
   wireMaterialForm(main, pub);
+  wireTopics(main, pub, desk);
+}
+
+// ---------- Temas y agenda (etapa 5) ----------
+
+const shortDate = (value) => new Date(`${value}T12:00:00`).toLocaleDateString("es-AR", { weekday: "short", day: "numeric", month: "short" });
+
+function topicsCard(pub, desk) {
+  const canPropose = ["editor", "admin"].includes(desk.role);
+  const items = desk.topics
+    .map(
+      (topic) => `<li class="topic" data-topic="${h.esc(topic.id)}">
+        <div class="topic-top"><span class="topic-kind kind-${h.esc(topic.kind)}">${h.esc(desk.topicKinds[topic.kind] || topic.kind)}${topic.date ? ` · ${h.esc(shortDate(topic.date))}` : ""}</span>${chip(pub, topic.section)}</div>
+        <b>${h.esc(topic.title)}</b>
+        ${topic.why ? `<p class="muted small">${h.esc(topic.why)}</p>` : ""}
+        ${topic.sources.length ? `<p class="small topic-sources">${topic.sources.map((source) => `<a href="${h.esc(source.url)}" target="_blank" rel="noopener noreferrer">${h.esc(source.title || new URL(source.url).hostname)}</a>`).join(" · ")}</p>` : ""}
+        <div class="actions"><button class="primary" type="button" data-topic-write ${desk.aiEnabled ? "" : "disabled"}>Escribir esta nota</button><button class="link" type="button" data-topic-drop>Descartar</button></div>
+      </li>`
+    )
+    .join("");
+  return `<section class="card list-card" id="topics">
+    <div class="card-head"><h2>Temas para escribir <span class="count">${desk.topics.length}</span></h2>${canPropose ? `<button class="secondary" type="button" id="propose" ${desk.aiEnabled ? "" : "disabled"}>Buscar temas en la zona</button>` : ""}</div>
+    <p class="muted small">La IA busca en la web qué pasa${pub.zone ? ` en ${h.esc(pub.zone)}` : " en la zona"} y qué viene, y propone notas propias. Al escribir una, busca los datos y cita las fuentes.</p>
+    <div id="topicsmsg" class="notice"></div>
+    ${items ? `<ul class="topics">${items}</ul>` : `<p class="muted">${canPropose ? "No hay temas propuestos. Tocá «Buscar temas en la zona»." : "No hay temas propuestos. Los pide un editor."}</p>`}
+    <p class="muted small writing" id="topicwriting" hidden>La IA está buscando y escribiendo. Puede tardar un par de minutos…</p>
+  </section>`;
+}
+
+function wireTopics(main, pub, desk) {
+  const card = main.querySelector("#topics");
+  const msg = card.querySelector("#topicsmsg");
+  const busy = (on, button) => {
+    card.querySelectorAll("button").forEach((item) => (item.disabled = on || (!desk.aiEnabled && (item.id === "propose" || item.dataset.topicWrite !== undefined))));
+    if (on) button?.setAttribute("aria-busy", "true");
+    else button?.removeAttribute("aria-busy");
+  };
+  card.querySelector("#propose")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    busy(true, button);
+    h.show(msg, "La IA está buscando qué pasa en la zona. Puede tardar un minuto o dos…", "ok");
+    try {
+      const result = await h.api(`/api/publications/${pub.id}/topics/propose`, { method: "POST", body: {} });
+      await renderDesk(main, pub);
+      h.show(main.querySelector("#topicsmsg"), `Listo, la IA propuso ${result.added} ${result.added === 1 ? "tema" : "temas"}.`, "ok");
+    } catch (error) {
+      busy(false, button);
+      h.show(msg, error.message);
+    }
+  });
+  card.querySelectorAll("[data-topic-write]").forEach((button) =>
+    button.addEventListener("click", async () => {
+      const id = button.closest("[data-topic]").dataset.topic;
+      busy(true, button);
+      card.querySelector("#topicwriting").hidden = false;
+      try {
+        const { article } = await h.api(`/api/publications/${pub.id}/topics/${id}/write`, { method: "POST", body: {} });
+        h.go(`/p/${pub.id}/nota/${article.id}?fotos=auto`);
+      } catch (error) {
+        busy(false, button);
+        card.querySelector("#topicwriting").hidden = true;
+        h.show(msg, error.message);
+      }
+    })
+  );
+  card.querySelectorAll("[data-topic-drop]").forEach((button) =>
+    button.addEventListener("click", async () => {
+      const item = button.closest("[data-topic]");
+      try {
+        await h.api(`/api/publications/${pub.id}/topics/${item.dataset.topic}`, { method: "DELETE" });
+        item.remove();
+        const count = card.querySelector(".count");
+        count.textContent = String(card.querySelectorAll("[data-topic]").length);
+      } catch (error) {
+        h.show(msg, error.message);
+      }
+    })
+  );
 }
 
 function listCard(pub, title, articles, empty) {
@@ -193,7 +273,7 @@ function wireMaterialForm(main, pub) {
       main.querySelector("#writing").hidden = false;
       const { article } = await h.api(`/api/publications/${pub.id}/materials/${material.id}/write`, {
         method: "POST",
-        body: { format: form.mformat.value, request: form.mrequest.value, search: form.msearch.checked },
+        body: { format: form.mformat.value, request: form.mrequest.value, search: form.msearch.checked, own: form.mown.checked },
       });
       h.go(`/p/${pub.id}/nota/${article.id}?fotos=auto`);
     } catch (error) {

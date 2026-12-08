@@ -26,6 +26,7 @@ import { articlePath, handleSite } from "./site.js";
 import { CORS_HEADERS, MAX_API_KEYS, apiArticle, apiCard, apiPublication, newApiKey, readApiKey } from "./public-api.js";
 import { imagesReady, shareImage } from "./share-image.js";
 import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
+import { TOPIC_KINDS, proposeTopics, topicMaterialText } from "./topics.js";
 import { isSecure, publicOrigin } from "./origin.js";
 export { publicOrigin };
 
@@ -397,7 +398,50 @@ async function articleOr404(publicationId, articleId) {
 route("GET", `${P}/desk`, async ({ req, params }) => {
   const { role } = await deskContext(req, params[0]);
   const [materials, articles, usage] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0])]);
-  return { role, materials, articles, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+  const topics = await db.listTopics(params[0]);
+  return { role, materials, articles, topics, topicKinds: TOPIC_KINDS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+});
+
+// ---------- Temas y agenda (etapa 5) ----------
+
+/** La IA busca qué pasa en la zona y propone temas. Lo pide un editor (cada pedido cuesta). */
+route("POST", `${P}/topics/propose`, async ({ req, params }) => {
+  const { user } = await deskContext(req, params[0], "publish");
+  const [publication, recent] = await Promise.all([db.findPublication(params[0]), db.recentTitles(params[0])]);
+  const result = await runAi(params[0], (config) => proposeTopics({ ...config, publication, recent }));
+  const added = await db.addTopics(params[0], result.topics, user.id);
+  return { topics: await db.listTopics(params[0]), added: added.length, costUsd: result.costUsd };
+});
+
+/** Escribir la nota de un tema: el tema y sus fuentes pasan a ser el material, y la IA busca lo que falta en la web. */
+route("POST", `${P}/topics/${ID}/write`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0]);
+  const topic = await db.findTopic(params[0], params[1]);
+  if (!topic || topic.status === "discarded") fail(404, "No encontré ese tema.");
+  if (topic.status === "used" && topic.articleId) fail(409, "Ese tema ya tiene su nota.");
+  const publication = await db.findPublication(params[0]);
+  const links = await Promise.all(topic.sources.slice(0, 3).map((source) => readLink(source.url)));
+  const material = await db.createMaterial({ publicationId: params[0], text: topicMaterialText(topic), links, createdBy: user.id });
+  const format = FORMATS[body.format] ? body.format : "";
+  const request = [topic.section ? `Va en la sección ${topic.section}.` : "", String(body.request || "").slice(0, 1000)].filter(Boolean).join(" ");
+  const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files: [], format, request, mode: "topic" }));
+  const article = await db.createArticle(params[0], {
+    ...result.article,
+    section: publication.sections.some((item) => item.name === topic.section) ? topic.section : result.article.section,
+    materialId: material.id,
+    authorId: user.id,
+    ai: { model: result.model, costUsd: result.costUsd, ...result.usage, at: new Date().toISOString(), topicId: topic.id },
+  });
+  await db.setMaterialStatus(params[0], material.id, "used");
+  await db.setTopicStatus(params[0], topic.id, "used", article.id);
+  return { article };
+});
+
+route("DELETE", `${P}/topics/${ID}`, async ({ req, params }) => {
+  await deskContext(req, params[0]);
+  if (!(await db.findTopic(params[0], params[1]))) fail(404, "No encontré ese tema.");
+  await db.setTopicStatus(params[0], params[1], "discarded");
+  return { ok: true };
 });
 
 route("POST", `${P}/materials`, async ({ req, params, body }) => {
@@ -450,7 +494,8 @@ route("POST", `${P}/materials/${ID}/write`, async ({ req, params, body }) => {
   const files = await db.materialFilesWithData(material.id);
   if (!material.text && !material.links.some((link) => link.text) && !files.length) fail(400, "El material está vacío: no hay texto, ni un link que se pudiera leer, ni archivos.");
   const format = FORMATS[body.format] ? body.format : "";
-  const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files, format, request: body.request, search: Boolean(body.search) }));
+  const mode = body.own ? "own" : "";
+  const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files, format, request: body.request, search: Boolean(body.search), mode }));
   const article = await db.createArticle(params[0], {
     ...result.article,
     materialId: material.id,

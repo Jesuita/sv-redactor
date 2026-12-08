@@ -91,6 +91,7 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 ### 2. Producción propia
 
 - El editor escribe (o pega lo que escribió) y la IA ayuda: títulos, copete, corrección, acortar, adaptar a redes.
+- Hecho (2026-12-08): en "Opciones para la IA", "Es un texto nuestro": la IA corrige y titula sin reescribir (volanta, títulos, copete, frase destacada, sección, epígrafes y lo que falte confirmar), sin buscar en la web. Acortar y los cambios puntuales ya estaban en "Pedir cambios a la IA"; adaptar a redes va en la etapa 6.
 
 ### 3. API pública y fotos
 
@@ -109,6 +110,7 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 ### 5. Temas y agenda
 
 - Los temas de la semana de Brykko, mirando la zona de cada publicación.
+- Hecho (2026-12-08): "Temas para escribir" en Redacción. Un editor toca "Buscar temas en la zona" y la IA busca en la web (hasta 8 búsquedas, ubicada en la zona) y propone 6 a 8 temas de tres tipos: actualidad, agenda (con su fecha; la agenda va primero y lo que ya pasó deja de verse) y servicio, cada uno con por qué ahora, sección y fuentes, sin repetir lo publicado ni lo propuesto en 60 días. Cualquiera del equipo escribe un tema ("Escribir esta nota"): el tema y sus fuentes pasan a ser el material y la IA busca en la web lo que falta, con cada dato atribuido y su fuente. Cada pedido se suma al gasto de la IA. Sin tarea automática por ahora, para que no gaste sin que alguien lo pida.
 
 ### 6. Boletín, opiniones y redes
 
@@ -135,3 +137,4 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 - 2026-12-08: vista previa, página pública con `noindex` y archivo con buscador y filtros (41 pruebas y la de navegador).
 - 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (48 pruebas de unidad y API, y la de navegador).
 - 2026-12-08: clave de Pixabay propia de RedactIA cargada en Vercel (`/api/health` dice qué banco de fotos hay). Etapa 3b, la nota como diario y la API para los sitios (57 pruebas y la de navegador).
+- 2026-12-08: etapa 5 (temas y agenda de la zona) y "Es un texto nuestro" de la etapa 2 (61 pruebas y la de navegador).

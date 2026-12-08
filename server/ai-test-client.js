@@ -15,6 +15,19 @@ export function createTestClient() {
       const places = [...(texts.match(/Lugares: (.+)/)?.[1] || "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
       return reply("elegir_fotos", { fotos: places.map((lugar, index) => ({ lugar, busqueda: lugar === "portada" ? "power lines" : "city street", epigrafe: lugar === "portada" ? "Un tendido eléctrico (prueba)." : `Una calle de barrio (prueba ${index}).`, despues_del_parrafo: lugar === "portada" ? 0 : index + 1 })) });
     }
+    // Temas (server/topics.js): tres, uno de cada tipo, con la primera sección.
+    const propose = tools.find((tool) => tool.name === "proponer_temas");
+    if (propose) {
+      const section = propose.input_schema.properties.temas.items.properties.seccion.enum[0];
+      const soon = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      return reply("proponer_temas", {
+        temas: [
+          { titulo: "Qué cambia con el nuevo recorrido del colectivo (tema de prueba)", por_que: "El municipio anunció cambios en el recorrido.", tipo: "actualidad", fecha: "", seccion: section, fuentes: [{ titulo: "Municipio", url: "https://municipio.invalid/colectivo" }] },
+          { titulo: "Feria del libro en la plaza (tema de prueba)", por_que: "Empieza la semana que viene.", tipo: "agenda", fecha: soon, seccion: section, fuentes: [] },
+          { titulo: "Cómo sacar el turno para la licencia de conducir (tema de prueba)", por_que: "Pregunta de siempre.", tipo: "servicio", fecha: "", seccion: section, fuentes: [] },
+        ],
+      });
+    }
     if (tools[0]?.name === "elegir_entre_fotos") {
       const places = [...texts.matchAll(/Lugar "([^"]+)"/g)].map((match) => match[1]);
       return reply("elegir_entre_fotos", { elecciones: places.map((lugar, index) => ({ lugar, numero: index + 2, epigrafe: `Lo que se ve en la foto elegida para ${lugar} (prueba).` })) });

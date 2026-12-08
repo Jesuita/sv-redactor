@@ -213,6 +213,25 @@ async function createDeskTables(db) {
     )
   `);
   await db.query("create index if not exists idx_articles_published on articles(publication_id, section, published_at desc) where status = 'published'");
+  // Etapa 5: temas propuestos por la IA.
+  await db.query(`
+    create table if not exists topics (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      title text not null,
+      why text not null default '',
+      kind text not null default 'actualidad',
+      event_date date,
+      section text not null default '',
+      sources jsonb not null default '[]'::jsonb,
+      status text not null default 'new' check (status in ('new', 'used', 'discarded')),
+      article_id uuid references articles(id) on delete set null,
+      created_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await db.query("create index if not exists idx_topics_publication on topics(publication_id, status, created_at desc)");
+  await db.query("alter table topics add column if not exists batch_at timestamptz not null default now(), add column if not exists rank integer not null default 0");
 }
 
 // ---------- Publicaciones ----------
@@ -877,4 +896,68 @@ export async function publicationForApiKey(keyHash) {
   if (!rows[0]) return null;
   await query("update api_keys set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '5 minutes')", [rows[0].id]);
   return findPublication(rows[0].publication_id);
+}
+
+// ---------- Temas (etapa 5) ----------
+
+const toTopic = (row) =>
+  row && {
+    id: row.id,
+    title: row.title,
+    why: row.why,
+    kind: row.kind,
+    date: row.event_date ? new Date(row.event_date).toISOString().slice(0, 10) : null,
+    section: row.section,
+    sources: row.sources || [],
+    status: row.status,
+    articleId: row.article_id,
+    createdAt: row.created_at,
+  };
+
+const TOPIC_COLUMNS = "id::text, title, why, kind, event_date, section, sources, status, article_id::text, created_at";
+
+export async function addTopics(publicationId, topics, createdBy = null) {
+  const added = [];
+  const batchAt = new Date();
+  for (const [rank, topic] of topics.entries()) {
+    const { rows } = await query(
+      `insert into topics (publication_id, title, why, kind, event_date, section, sources, created_by, batch_at, rank) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10) returning ${TOPIC_COLUMNS}`,
+      [publicationId, topic.title, topic.why, topic.kind, topic.date, topic.section, JSON.stringify(topic.sources || []), createdBy, batchAt, rank]
+    );
+    added.push(toTopic(rows[0]));
+  }
+  return added;
+}
+
+/** Los temas sin usar: la agenda por fecha (lo que viene primero), después los demás, la última tanda primero y en el orden de la IA. */
+export async function listTopics(publicationId, { limit = 30 } = {}) {
+  const { rows } = await query(
+    `select ${TOPIC_COLUMNS} from topics where publication_id = $1 and status = 'new'
+       and (event_date is null or event_date >= (now() at time zone 'America/Argentina/Buenos_Aires')::date)
+     order by (event_date is null), event_date, batch_at desc, rank limit $2`,
+    [publicationId, limit]
+  );
+  return rows.map(toTopic);
+}
+
+export async function findTopic(publicationId, id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query(`select ${TOPIC_COLUMNS} from topics where publication_id = $1 and id = $2`, [publicationId, id]);
+  return toTopic(rows[0]);
+}
+
+export async function setTopicStatus(publicationId, id, status, articleId = null) {
+  await query("update topics set status = $3, article_id = coalesce($4::uuid, article_id) where publication_id = $1 and id = $2", [publicationId, id, status, articleId]);
+}
+
+/** Para no repetir: títulos publicados y temas propuestos de los últimos 60 días. */
+export async function recentTitles(publicationId) {
+  const { rows } = await query(
+    `(select title, published_at as at from articles where publication_id = $1 and status = 'published' and published_at > now() - interval '60 days')
+     union all
+     (select title, created_at as at from topics where publication_id = $1 and created_at > now() - interval '60 days')
+     order by at desc limit 80`,
+    [publicationId]
+  );
+  return rows.map((row) => row.title);
 }

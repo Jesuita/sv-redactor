@@ -242,3 +242,17 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .api-example { background: #1c1b19; color: #f6f3ee; padding: .7rem .9rem; border-radius: 6px; overflow-x: auto; font-size: .8rem; }
 @media (max-width: 700px) { .api-table td:first-child { white-space: normal; word-break: break-all; } }
 #newkey button { white-space: nowrap; }
+
+/* Temas y agenda (etapa 5) */
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+.topics { list-style: none; padding: 0; margin: .8rem 0 0; display: grid; gap: .7rem; }
+.topic { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: .35rem; }
+.topic p { margin: 0; }
+.topic-top { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.topic-kind { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.topic-kind.kind-agenda { color: #9a6700; }
+.topic-kind.kind-actualidad { color: var(--accent-dark); }
+.topic-kind.kind-servicio { color: var(--ok); }
+.topic-sources a { color: var(--muted); }
+.topic .actions { display: flex; gap: .8rem; align-items: center; margin-top: .2rem; }
