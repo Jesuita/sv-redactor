@@ -337,6 +337,27 @@ if (process.env.AI_TEST_CLIENT === "1" && !process.env.VERCEL && !process.env.AN
 /** Con qué se habla con Claude: la clave, o la IA simulada en las pruebas locales. null si no hay ninguna. */
 export const aiConfig = () => (process.env.ANTHROPIC_API_KEY ? { apiKey: process.env.ANTHROPIC_API_KEY } : testClient ? { apiKey: "test", createClient: testClient } : null);
 
+/**
+ * Qué decirle a la redacción cuando Claude falla: el motivo en castellano y, entre paréntesis, lo que dijo Anthropic
+ * (sus mensajes no traen datos privados: "credit balance is too low", "invalid x-api-key"...).
+ */
+export function aiErrorMessage(error) {
+  const status = Number(error?.status) || 0;
+  const detail = String(error?.error?.error?.message || error?.message || "").replace(/\s+/g, " ").slice(0, 200);
+  const type = String(error?.error?.error?.type || "");
+  let reason = "La IA no pudo escribir ahora. Probá de nuevo en un rato.";
+  if (status === 401 || type === "authentication_error") reason = "La clave de la IA (ANTHROPIC_API_KEY) no es válida. Revisala en Vercel.";
+  else if (status === 403 || type === "permission_error") reason = "La clave de la IA no tiene permiso para este modelo o este pedido.";
+  else if (/credit balance|billing|purchase credits/i.test(detail)) reason = "La cuenta de Anthropic no tiene saldo. Cargá crédito en console.anthropic.com → Billing.";
+  else if (/spend limit|usage limit|workspace.*limit/i.test(detail)) reason = "Se llegó al límite de gasto de la cuenta o del workspace de Anthropic.";
+  else if (status === 429) reason = "Demasiados pedidos a la IA a la vez. Probá en un minuto.";
+  else if (status === 529 || type === "overloaded_error") reason = "La IA está saturada en este momento. Probá en unos minutos.";
+  else if (status === 413 || /too large|too long|maximum/i.test(detail)) reason = "El material es demasiado grande para la IA. Probá con menos páginas o fotos.";
+  else if (status === 400) reason = "La IA rechazó el pedido.";
+  else if (/timeout|timed out|ETIMEDOUT|aborted/i.test(detail)) reason = "La IA tardó demasiado. Probá de nuevo; si sigue, con menos material.";
+  return detail && reason !== detail ? `${reason} (${status ? `${status}: ` : ""}${detail})` : reason;
+}
+
 /** Corre un pedido a la IA: suma su costo a la publicación aunque falle y convierte los errores en mensajes. */
 async function runAi(publicationId, task) {
   const config = aiConfig();
@@ -350,7 +371,7 @@ async function runAi(publicationId, task) {
     if (error instanceof HttpError) throw error;
     if (error.usage) fail(502, error.message);
     console.error("Error de Claude:", error?.status || "", error?.message || error);
-    fail(502, "La IA no pudo escribir ahora. Probá de nuevo en un rato.");
+    fail(502, aiErrorMessage(error));
   }
 }
 
