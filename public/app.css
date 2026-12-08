@@ -299,3 +299,5 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 
 /* Dentro de otro sitio (el modal "Escribir con RedactIA" de Brykko): el modal ya muestra la marca. */
 html.embedded .top > .brand { display: none; }
+/* El modal muestra su propia carga hasta que llega "redactia:ready". */
+html.embedded .loading { visibility: hidden; }

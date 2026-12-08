@@ -566,4 +566,5 @@ setSiteHelpers({ api, esc, show });
 setReadersHelpers({ api, esc, show });
 setNewsletterHelpers({ api, esc, show });
 setArchiveHelpers({ api, esc, go, show });
-render();
+// Dentro del modal de Brykko: avisa cuando la primera pantalla ya está dibujada, para que el modal saque su carga recién ahí.
+render().finally(() => EMBEDDED && window.parent.postMessage({ type: "redactia:ready" }, "*"));
