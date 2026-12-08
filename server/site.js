@@ -49,6 +49,20 @@ function page(res, status, { title, description = "", body, pub = null, head = "
   res.end(html);
 }
 
+/** La caja para suscribirse al boletín (public/newsletter.js la hace andar). */
+export function newsletterBoxHtml(pub) {
+  return `<section class="rx-newsletter" id="boletin" data-publication="${esc(pub.slug)}">
+    <h2>El boletín de ${esc(pub.name)}</h2>
+    <p>Las notas nuevas${pub.zone ? ` de ${esc(pub.zone)}` : ""} en tu email. Sin publicidad, y te das de baja con un clic.</p>
+    <form class="rx-newsletter-form">
+      <input type="email" name="email" required placeholder="Tu email" aria-label="Tu email" autocomplete="email">
+      <input name="website" class="rx-hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button type="submit">Suscribirme</button>
+    </form>
+    <p class="rx-newsletter-msg" role="status" hidden></p>
+  </section>`;
+}
+
 function notFound(res, pub = null) {
   page(res, 404, { title: "No encontramos esa página", pub, body: `<main class="rx-main"><p class="rx-empty">No encontramos esa página.${pub ? ` <a href="/s/${esc(pub.slug)}">Ver las últimas notas</a>.` : ""}</p></main>` });
 }
@@ -84,13 +98,14 @@ async function renderList(res, pub, url) {
         ? `<div class="rx-grid">${items.map((article) => cardHtml(article, { pub, href: articlePath(pub, article), photoUrl })).join("")}</div>`
         : `<p class="rx-empty">${q || section ? "No hay notas con esa búsqueda." : "Todavía no hay notas publicadas."}</p>`
     }
+    ${newsletterBoxHtml(pub)}
     ${
       pages > 1
         ? `<nav class="rx-pages" aria-label="Páginas">${pageNumber > 1 ? `<a href="${esc(listHref(pub, { section, q, pageNumber: pageNumber - 1 }))}">← Más nuevas</a>` : ""}<span>Página ${pageNumber} de ${pages}</span>${pageNumber < pages ? `<a href="${esc(listHref(pub, { section, q, pageNumber: pageNumber + 1 }))}">Más viejas →</a>` : ""}</nav>`
         : ""
     }
   </main>`;
-  page(res, 200, { title: section ? `${section} · ${pub.name}` : pub.name, description: pub.audience || "", body, pub });
+  page(res, 200, { title: section ? `${section} · ${pub.name}` : pub.name, description: pub.audience || "", body, pub, scripts: `<script src="/newsletter.js" defer></script>` });
 }
 
 /** Las etiquetas para que WhatsApp, Facebook, LinkedIn y X muestren la nota con su foto al compartir el link. */
@@ -129,6 +144,7 @@ async function renderArticlePage(req, res, pub, id) {
       share: { url: origin + articlePath(pub, article), title: article.title },
       opinions: opinionsHtml(article, opinions),
     })}
+    ${newsletterBoxHtml(pub)}
   </main>`;
   page(res, 200, {
     title: `${article.title} · ${pub.name}`,
@@ -136,7 +152,7 @@ async function renderArticlePage(req, res, pub, id) {
     body,
     pub,
     head: articleMeta(article, { pub, origin }),
-    scripts: `<script src="/share.js" defer></script>\n  <script src="/opinions.js" defer></script>`,
+    scripts: `<script src="/share.js" defer></script>\n  <script src="/opinions.js" defer></script>\n  <script src="/newsletter.js" defer></script>`,
   });
 }
 

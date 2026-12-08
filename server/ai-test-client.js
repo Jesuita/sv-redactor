@@ -50,6 +50,11 @@ Texto para WhatsApp (prueba).
 {link}`,
       });
     }
+    // La entrada del boletín (server/newsletter.js).
+    if (tools[0]?.name === "guardar_entrada") {
+      const count = (texts.match(/^- \[/gm) || []).length;
+      return reply("guardar_entrada", { asunto: "Lo que pasó estos días (prueba)", entrada: `Hola:\n\nEn este número, ${count} ${count === 1 ? "nota" : "notas"} de la redacción (entrada de prueba).\n\nQue tengas una buena semana.` });
+    }
     if (tools[0]?.name === "elegir_entre_fotos") {
       const places = [...texts.matchAll(/Lugar "([^"]+)"/g)].map((match) => match[1]);
       return reply("elegir_entre_fotos", { elecciones: places.map((lugar, index) => ({ lugar, numero: index + 2, epigrafe: `Lo que se ve en la foto elegida para ${lugar} (prueba).` })) });

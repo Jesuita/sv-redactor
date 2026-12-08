@@ -29,6 +29,21 @@ import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js"
 import { TOPIC_KINDS, proposeTopics, topicMaterialText } from "./topics.js";
 import { MAX_COMMENTS_PER_10_MIN, REACTIONS, cleanComment, visitorHash } from "./opinions.js";
 import { SOCIAL_CHANNELS, cleanSocial, writeSocial } from "./social.js";
+import { emailMissing, emailReady, sendEmail } from "./email.js";
+import {
+  MAX_ISSUE_NOTES,
+  NEWSLETTER_EVERY_DAYS,
+  buildConfirmEmail,
+  buildNewsletterEmail,
+  buildWelcomeEmail,
+  cleanEmail as cleanSubscriberEmail,
+  defaultSubject,
+  draftIntro,
+  newsletterDailyLimit,
+  newsletterLink,
+  newsletterPage,
+  verifyNewsletterToken,
+} from "./newsletter.js";
 import { isSecure, publicOrigin } from "./origin.js";
 export { publicOrigin };
 
@@ -102,7 +117,7 @@ async function startSession(res, req, user) {
 // ---------- Rutas ----------
 
 const routes = [];
-const route = (method, pattern, handler, { maxBody = MAX_BODY } = {}) => routes.push({ method, pattern: new RegExp(`^${pattern}$`), handler, maxBody });
+const route = (method, pattern, handler, { maxBody = MAX_BODY, rawBody = false } = {}) => routes.push({ method, pattern: new RegExp(`^${pattern}$`), handler, maxBody, rawBody });
 const ID = "([0-9a-f-]{36})";
 
 /**
@@ -787,6 +802,224 @@ route("GET", `/api/public/articles/${ID}/compartir\\.jpg`, async ({ params }) =>
   return { raw: image, headers: { "content-type": "image/jpeg", "content-length": image.length, "cache-control": "public, max-age=86400, s-maxage=2592000", "x-content-type-options": "nosniff" } };
 });
 
+// ---------- Boletín (etapa 6) ----------
+
+/** La dirección del sitio para los links de los emails (en la tarea diaria no hay pedido del que sacarla). */
+const siteOrigin = (req = null) =>
+  req ? publicOrigin(req) : (process.env.PUBLIC_ORIGIN || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3020")).replace(/\/+$/, "");
+
+const newsletterSettings = async (publicationId) => (await db.getSetting(`newsletter:${publicationId}`)) || { replyTo: "" };
+
+/** Lo que hace falta para armar los emails de una publicación: sus links, sus fotos y a quién responder. */
+async function mailKit(pub, origin, campaign = "") {
+  const secret = await db.appSecret();
+  const { replyTo } = await newsletterSettings(pub.id);
+  return {
+    secret,
+    replyTo,
+    link: (article) => `${origin}${articlePath(pub, article)}?utm_source=boletin&utm_medium=email${campaign ? `&utm_campaign=${encodeURIComponent(campaign)}` : ""}`,
+    photoUrl: (fileId) => `${origin}/api/public/files/${fileId}`,
+    unsubscribe: (email) => newsletterLink(origin, pub.id, "unsubscribe", email, secret),
+  };
+}
+
+/** Pide la suscripción y manda el email para confirmarla. */
+async function subscribe(req, pub, body, source) {
+  const email = cleanSubscriberEmail(body.email);
+  if (String(body.website || "").trim()) return { ok: true };
+  if (!email) fail(400, "Ese email no parece válido. Revisalo.");
+  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim();
+  if (limiter.blocked(`nl:${ip}`)) fail(429, "Pediste varias veces seguidas. Probá en 15 minutos.");
+  limiter.fail(`nl:${ip}`);
+  const { subscriber, sendConfirm } = await db.askSubscription(pub.id, email, source);
+  if (sendConfirm) {
+    const origin = siteOrigin(req);
+    const kit = await mailKit(pub, origin);
+    const sent = await sendEmail({ to: email, fromName: pub.name, replyTo: kit.replyTo, ...buildConfirmEmail({ pub, confirmUrl: newsletterLink(origin, pub.id, "confirm", email, kit.secret) }) });
+    if (!sent.ok) console.error("Boletín: no salió la confirmación:", sent.error);
+  }
+  return { ok: true, status: subscriber.status };
+}
+
+route("POST", "/api/public/newsletter/subscribe", async ({ req, body }) => {
+  const pub = await db.findPublicationBySlug(String(body.publication || ""));
+  if (!pub) fail(404, "No encontré esa publicación.");
+  return subscribe(req, pub, body, "pagina");
+}, { maxBody: 5_000 });
+
+route("POST", "/api/v1/newsletter/subscribe", async ({ req, body }) => {
+  const pub = await apiPublicationOr401(req);
+  return { headers: CORS_HEADERS, data: await subscribe(req, pub, body, "web") };
+}, { maxBody: 5_000 });
+
+const htmlPage = (status, html) => ({ raw: html, status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
+
+/** Confirmar o darse de baja desde el link del email (firmado). La baja también llega por POST ("un clic" de Gmail). */
+async function newsletterAction(req, url, action) {
+  const pub = await db.findPublication(String(url.searchParams.get("p") || ""));
+  const email = cleanSubscriberEmail(url.searchParams.get("email"));
+  const secret = await db.appSecret();
+  if (!pub || !verifyNewsletterToken(pub.id, email, action, url.searchParams.get("t"), secret)) {
+    return htmlPage(400, newsletterPage({ pub, title: "El link no es válido", text: "Copiá el link completo del email, o escribinos respondiendo el boletín." }));
+  }
+  const origin = siteOrigin(req);
+  if (action === "unsubscribe") {
+    await db.setSubscriberStatus(pub.id, email, "unsubscribed");
+    return htmlPage(200, newsletterPage({ pub, title: "Listo, no te va a llegar más", text: `Te diste de baja del boletín de ${pub.name}. Si fue sin querer, te podés volver a suscribir desde la página.` }));
+  }
+  const before = await db.setSubscriberStatus(pub.id, email, "active");
+  if (before === null) return htmlPage(404, newsletterPage({ pub, title: "No encontramos ese pedido", text: "Volvé a suscribirte desde la página." }));
+  const kit = await mailKit(pub, origin, "bienvenida");
+  const latest = await db.newsletterArticles(pub.id, { limit: 3 });
+  if (before !== "active") {
+    const sent = await sendEmail({ to: email, fromName: pub.name, replyTo: kit.replyTo, ...buildWelcomeEmail({ pub, articles: latest, link: kit.link, photoUrl: kit.photoUrl, unsubscribeUrl: kit.unsubscribe(email) }) });
+    if (!sent.ok) console.error("Boletín: no salió la bienvenida:", sent.error);
+  }
+  return htmlPage(200, newsletterPage({ pub, title: "¡Listo, ya estás suscripto!", text: `Te van a llegar las notas nuevas de ${pub.name}. Te mandamos un email de bienvenida.`, articles: latest, link: (article) => articlePath(pub, article) }));
+}
+
+route("GET", "/api/public/newsletter/confirm", async ({ req, url }) => newsletterAction(req, url, "confirm"));
+route("GET", "/api/public/newsletter/unsubscribe", async ({ req, url }) => newsletterAction(req, url, "unsubscribe"));
+route("POST", "/api/public/newsletter/unsubscribe", async ({ req, url }) => newsletterAction(req, url, "unsubscribe"), { rawBody: true });
+
+/**
+ * Manda una tanda del boletín a quienes todavía no lo recibieron, sin pasar el límite diario de la cuenta de email.
+ * Cuando no queda nadie, el boletín queda como mandado.
+ */
+async function sendIssueBatch(pub, issue, origin) {
+  const [recipients, delivered, sentToday] = await Promise.all([db.activeSubscribers(pub.id), db.deliveredEmails(issue.id), db.emailsLastDay()]);
+  const pending = recipients.filter((email) => !delivered.has(email));
+  const room = Math.max(0, newsletterDailyLimit() - sentToday);
+  const articles = await db.newsletterArticles(pub.id, { ids: issue.articleIds });
+  const kit = await mailKit(pub, origin, String(issue.createdAt instanceof Date ? issue.createdAt.toISOString() : issue.createdAt).slice(0, 10));
+  let sent = 0;
+  let failed = 0;
+  for (const email of pending.slice(0, room)) {
+    const result = await sendEmail({ to: email, fromName: pub.name, replyTo: kit.replyTo, ...buildNewsletterEmail({ pub, subject: issue.subject, intro: issue.intro, articles, link: kit.link, photoUrl: kit.photoUrl, unsubscribeUrl: kit.unsubscribe(email) }) });
+    await db.recordDelivery(issue.id, email, result.ok ? "" : result.error || "no salió");
+    if (result.ok) sent += 1;
+    else failed += 1;
+  }
+  const remaining = Math.max(0, pending.length - sent - failed);
+  if (!remaining) await db.markIssueSent(issue.id);
+  return { sent, failed, remaining, limitReached: remaining > 0 };
+}
+
+/** Lo que se va a mandar: asunto, entrada y notas (publicadas, hasta 10). */
+async function issueDraft(pub, body) {
+  const ids = (Array.isArray(body.articleIds) ? body.articleIds : []).slice(0, MAX_ISSUE_NOTES);
+  const articles = await db.newsletterArticles(pub.id, { ids });
+  if (!articles.length) fail(400, "Elegí al menos una nota publicada.");
+  const subject = String(body.subject || "").replace(/\s+/g, " ").trim().slice(0, 150) || defaultSubject(pub, articles);
+  const intro = String(body.intro || "").replace(/\r/g, "").trim().slice(0, 3000);
+  return { articles, subject, intro };
+}
+
+route("GET", `${P}/newsletter`, async ({ req, params }) => {
+  const { role } = await deskContext(req, params[0], "publish");
+  const pub = await db.findPublication(params[0]);
+  const [counts, subscribers, issues, settings, sentToday] = await Promise.all([db.subscriberCounts(pub.id), db.listSubscribers(pub.id), db.listIssues(pub.id), newsletterSettings(pub.id), db.emailsLastDay()]);
+  const lastSent = issues.find((issue) => issue.status === "sent");
+  // Para armar el próximo: lo publicado desde el último boletín (o en los últimos 14 días).
+  const since = lastSent?.createdAt || new Date(Date.now() - NEWSLETTER_EVERY_DAYS * 86400000);
+  const candidates = await db.newsletterArticles(pub.id, { since, limit: MAX_ISSUE_NOTES });
+  const recent = candidates.length ? [] : await db.newsletterArticles(pub.id, { limit: MAX_ISSUE_NOTES });
+  return {
+    counts,
+    subscribers,
+    issues,
+    candidates: candidates.length ? candidates : recent,
+    sinceLast: Boolean(candidates.length),
+    replyTo: settings.replyTo || "",
+    canConfigure: can(role, "configure"),
+    emailReady: emailReady(),
+    emailMissing: emailMissing(),
+    dailyLimit: newsletterDailyLimit(),
+    sentToday,
+    aiEnabled: Boolean(aiConfig()),
+    subscribeUrl: `${publicOrigin(req)}/s/${pub.slug}#boletin`,
+  };
+});
+
+route("PUT", `${P}/newsletter/settings`, async ({ req, params, body }) => {
+  await deskContext(req, params[0], "configure");
+  const replyTo = String(body.replyTo || "").trim() ? cleanSubscriberEmail(body.replyTo) : "";
+  if (String(body.replyTo || "").trim() && !replyTo) fail(400, "Ese email no parece válido.");
+  await db.setSetting(`newsletter:${params[0]}`, { replyTo });
+  return { replyTo };
+});
+
+route("POST", `${P}/newsletter/intro`, async ({ req, params, body }) => {
+  await deskContext(req, params[0], "publish");
+  const pub = await db.findPublication(params[0]);
+  const { articles } = await issueDraft(pub, body);
+  const result = await runAi(params[0], (config) => draftIntro({ ...config, publication: pub, articles }));
+  return { intro: result.intro, subject: result.subject };
+});
+
+route("POST", `${P}/newsletter/test`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0], "publish");
+  if (!emailReady()) fail(503, emailMissing());
+  const pub = await db.findPublication(params[0]);
+  const { articles, subject, intro } = await issueDraft(pub, body);
+  const kit = await mailKit(pub, siteOrigin(req), "prueba");
+  const sent = await sendEmail({ to: user.email, fromName: pub.name, replyTo: kit.replyTo, ...buildNewsletterEmail({ pub, subject: `[Prueba] ${subject}`, intro, articles, link: kit.link, photoUrl: kit.photoUrl, unsubscribeUrl: kit.unsubscribe(user.email) }) });
+  if (!sent.ok) fail(502, `No salió la prueba: ${sent.error}`);
+  return { to: user.email };
+});
+
+route("POST", `${P}/newsletter/send`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0], "publish");
+  if (!emailReady()) fail(503, emailMissing());
+  const pub = await db.findPublication(params[0]);
+  if ((await db.listIssues(pub.id, { limit: 5 })).some((issue) => issue.status === "sending")) fail(409, "Hay un boletín a medio mandar: seguí ese primero.");
+  const { articles, subject, intro } = await issueDraft(pub, body);
+  const recipients = (await db.activeSubscribers(pub.id)).length;
+  if (!recipients) fail(400, "Todavía no hay suscriptos que hayan confirmado.");
+  const issue = await db.createIssue({ publicationId: pub.id, subject, intro, articleIds: articles.map((article) => article.id), recipients, createdBy: user.id });
+  const batch = await sendIssueBatch(pub, issue, siteOrigin(req));
+  return { issue: await db.findIssue(pub.id, issue.id), batch };
+});
+
+route("POST", `${P}/newsletter/issues/${ID}/continue`, async ({ req, params }) => {
+  await deskContext(req, params[0], "publish");
+  if (!emailReady()) fail(503, emailMissing());
+  const pub = await db.findPublication(params[0]);
+  const issue = await db.findIssue(pub.id, params[1]);
+  if (!issue) fail(404, "No encontré ese boletín.");
+  if (issue.status === "sent") fail(409, "Ese boletín ya salió entero.");
+  const batch = await sendIssueBatch(pub, issue, siteOrigin(req));
+  return { issue: await db.findIssue(pub.id, issue.id), batch };
+});
+
+/** Dar de baja a alguien desde el panel (por ejemplo, si lo pidió por WhatsApp). */
+route("POST", `${P}/newsletter/unsubscribe`, async ({ req, params, body }) => {
+  await deskContext(req, params[0], "publish");
+  const email = cleanSubscriberEmail(body.email);
+  if (!email) fail(400, "Ese email no parece válido.");
+  await db.setSubscriberStatus(params[0], email, "unsubscribed");
+  return { ok: true };
+});
+
+/**
+ * La tarea diaria (vercel.json, crons): sigue mandando los boletines que quedaron a medio mandar por el límite diario.
+ * Vercel la llama con "Authorization: Bearer CRON_SECRET".
+ */
+route("GET", "/api/cron/newsletter", async ({ req }) => {
+  const secret = process.env.CRON_SECRET || "";
+  const given = String(req.headers.authorization || "");
+  const expected = `Bearer ${secret}`;
+  if (!secret || given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) fail(401, "No autorizado.");
+  if (!emailReady()) return { skipped: emailMissing() };
+  const results = [];
+  for (const row of await db.sendingIssues()) {
+    const pub = await db.findPublication(row.publication_id);
+    const issue = await db.findIssue(row.publication_id, row.id);
+    if (pub && issue) results.push({ issue: issue.id, ...(await sendIssueBatch(pub, issue, siteOrigin())) });
+  }
+  return { results };
+});
+
 /** Las fotos de las notas publicadas, para la página pública (sin sesión). Las demás no se pueden ver así. */
 route("GET", `/api/public/files/${ID}`, async ({ params }) => {
   const file = await db.findPublicFile(params[0]);
@@ -832,7 +1065,7 @@ export async function handleRequest(req, res) {
   if (!found) return send(res, 405, { error: "Método no permitido." }, cors);
   try {
     if (url.pathname !== "/api/health") await db.ensureSchema();
-    const body = ["POST", "PUT", "PATCH"].includes(method) ? await readBody(req, found.maxBody) : {};
+    const body = ["POST", "PUT", "PATCH"].includes(method) && !found.rawBody ? await readBody(req, found.maxBody) : {};
     const params = url.pathname.match(found.pattern).slice(1);
     const result = await found.handler({ req, res, url, body, params });
     if (result?.raw !== undefined) {

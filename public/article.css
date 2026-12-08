@@ -110,3 +110,16 @@
 .rx-comment-msg.ok { color: #1a7f37; }
 .rx-comment-msg.error { color: #b42318; }
 .rx-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+/* Boletín (etapa 6) */
+.rx-newsletter { max-width: 720px; margin: 2.5rem auto 0; padding: 1.6rem clamp(1rem, 4vw, 2rem); background: #1c1b19; color: #f6f3ee; border-radius: 8px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.rx-newsletter h2 { font-family: Georgia, "Times New Roman", serif; font-size: 1.5rem; margin: 0 0 .4rem; color: #fff; }
+.rx-newsletter p { margin: 0 0 1rem; color: #d9d4ca; }
+.rx-newsletter-form { display: flex; gap: .5rem; flex-wrap: wrap; }
+.rx-newsletter-form input[type=email] { flex: 1 1 220px; font: inherit; padding: .65rem .8rem; border: 0; border-radius: 6px; }
+.rx-newsletter-form button { font: inherit; font-weight: 700; padding: .65rem 1.1rem; border: 0; border-radius: 6px; background: #f6f3ee; color: #1c1b19; cursor: pointer; }
+.rx-newsletter-msg { margin: .8rem 0 0 !important; }
+.rx-newsletter-msg.ok { color: #9be2ae !important; }
+.rx-newsletter-msg.error { color: #ffb4a8 !important; }
+.rx-notice-page { max-width: 640px; }
+.rx-notice-list { padding-left: 1.2rem; line-height: 1.7; }

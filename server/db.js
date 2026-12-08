@@ -235,6 +235,44 @@ async function createDeskTables(db) {
   // Etapa 6: un secreto propio del servidor (firmas de links), y las opiniones de los lectores.
   await db.query("create table if not exists settings (key text primary key, value text not null, updated_at timestamptz not null default now())");
   await db.query("alter table articles add column if not exists social jsonb");
+  // Boletín (etapa 6).
+  await db.query(`
+    create table if not exists subscribers (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      email text not null,
+      status text not null default 'pending' check (status in ('pending', 'active', 'unsubscribed')),
+      source text not null default '',
+      created_at timestamptz not null default now(),
+      asked_at timestamptz not null default now(),
+      confirmed_at timestamptz,
+      unsubscribed_at timestamptz,
+      unique (publication_id, email)
+    )
+  `);
+  await db.query(`
+    create table if not exists newsletter_issues (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      subject text not null,
+      intro text not null default '',
+      article_ids jsonb not null default '[]'::jsonb,
+      status text not null default 'sending' check (status in ('sending', 'sent')),
+      recipients integer not null default 0,
+      created_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now(),
+      sent_at timestamptz
+    )
+  `);
+  await db.query(`
+    create table if not exists newsletter_deliveries (
+      issue_id uuid not null references newsletter_issues(id) on delete cascade,
+      email text not null,
+      error text not null default '',
+      sent_at timestamptz not null default now(),
+      primary key (issue_id, email)
+    )
+  `);
   await db.query(`
     create table if not exists reactions (
       article_id uuid not null references articles(id) on delete cascade,
@@ -1105,4 +1143,130 @@ export async function setArticleSocial(publicationId, id, social, { costUsd = 0 
     [publicationId, id, JSON.stringify(social), costUsd]
   );
   return findArticle(publicationId, id);
+}
+
+// ---------- Boletín (etapa 6) ----------
+
+const toSubscriber = (row) => row && { id: row.id, email: row.email, status: row.status, source: row.source, createdAt: row.created_at, askedAt: row.asked_at, confirmedAt: row.confirmed_at };
+
+export async function findSubscriber(publicationId, email) {
+  const { rows } = await query("select id::text, email, status, source, created_at, asked_at, confirmed_at from subscribers where publication_id = $1 and email = $2", [publicationId, email]);
+  return toSubscriber(rows[0]);
+}
+
+/**
+ * Alguien pide el boletín: queda pendiente hasta que confirme (si ya estaba activo, sigue igual). Devuelve el
+ * suscriptor y si hay que mandarle el email de confirmación (no más de uno cada 10 minutos).
+ */
+export async function askSubscription(publicationId, email, source = "") {
+  const current = await findSubscriber(publicationId, email);
+  if (current?.status === "active") return { subscriber: current, sendConfirm: false };
+  if (current && current.status === "pending" && Date.now() - new Date(current.askedAt) < 10 * 60 * 1000) return { subscriber: current, sendConfirm: false };
+  const { rows } = await query(
+    `insert into subscribers (publication_id, email, source) values ($1, $2, $3)
+     on conflict (publication_id, email) do update set status = 'pending', asked_at = now(), source = excluded.source
+     returning id::text, email, status, source, created_at, asked_at, confirmed_at`,
+    [publicationId, email, source]
+  );
+  return { subscriber: toSubscriber(rows[0]), sendConfirm: true };
+}
+
+/** Confirma o da de baja. Devuelve el estado anterior (o null si no existía). */
+export async function setSubscriberStatus(publicationId, email, status) {
+  const current = await findSubscriber(publicationId, email);
+  if (!current) {
+    if (status !== "unsubscribed") return null;
+    // Una baja de alguien que no estaba: queda anotada, para no mandarle nunca.
+    await query("insert into subscribers (publication_id, email, status, unsubscribed_at) values ($1, $2, 'unsubscribed', now()) on conflict do nothing", [publicationId, email]);
+    return null;
+  }
+  await query(
+    `update subscribers set status = $3,
+       confirmed_at = case when $3 = 'active' then coalesce(confirmed_at, now()) else confirmed_at end,
+       unsubscribed_at = case when $3 = 'unsubscribed' then now() else null end
+     where publication_id = $1 and email = $2`,
+    [publicationId, email, status]
+  );
+  return current.status;
+}
+
+export async function subscriberCounts(publicationId) {
+  const { rows } = await query("select status, count(*)::int as n from subscribers where publication_id = $1 group by status", [publicationId]);
+  const n = (status) => rows.find((row) => row.status === status)?.n || 0;
+  return { active: n("active"), pending: n("pending"), unsubscribed: n("unsubscribed") };
+}
+
+export async function listSubscribers(publicationId, { limit = 100 } = {}) {
+  const { rows } = await query("select id::text, email, status, source, created_at, asked_at, confirmed_at from subscribers where publication_id = $1 order by created_at desc limit $2", [publicationId, limit]);
+  return rows.map(toSubscriber);
+}
+
+export async function activeSubscribers(publicationId) {
+  const { rows } = await query("select email from subscribers where publication_id = $1 and status = 'active' order by email", [publicationId]);
+  return rows.map((row) => row.email);
+}
+
+/** Notas publicadas para el boletín, en el orden pedido (o las últimas publicadas después de `since`). */
+export async function newsletterArticles(publicationId, { ids = null, since = null, limit = 10 } = {}) {
+  const wanted = Array.isArray(ids) ? ids.filter(isUuid).slice(0, limit) : null;
+  const { rows } = await query(
+    `select ${CARD_COLUMNS} from articles a
+      where a.publication_id = $1 and a.status = 'published'
+        and ($2::uuid[] is null or a.id = any($2::uuid[]))
+        and ($3::timestamptz is null or a.published_at > $3)
+      order by a.published_at desc limit $4`,
+    [publicationId, wanted, since, wanted ? wanted.length || 1 : limit]
+  );
+  const cards = rows.map(toCard);
+  return wanted ? wanted.map((id) => cards.find((card) => card.id === id)).filter(Boolean) : cards;
+}
+
+const toIssue = (row) => row && { id: row.id, subject: row.subject, intro: row.intro, articleIds: row.article_ids || [], status: row.status, recipients: row.recipients, sent: row.sent ?? 0, failed: row.failed ?? 0, createdAt: row.created_at, sentAt: row.sent_at, createdBy: row.created_by_name || "" };
+
+const ISSUE_COLUMNS = `i.id::text, i.subject, i.intro, i.article_ids, i.status, i.recipients, i.created_at, i.sent_at, coalesce(u.name, '') as created_by_name,
+  (select count(*)::int from newsletter_deliveries d where d.issue_id = i.id and d.error = '') as sent,
+  (select count(*)::int from newsletter_deliveries d where d.issue_id = i.id and d.error <> '') as failed`;
+
+export async function createIssue({ publicationId, subject, intro, articleIds, recipients, createdBy }) {
+  const { rows } = await query(
+    "insert into newsletter_issues (publication_id, subject, intro, article_ids, recipients, created_by) values ($1, $2, $3, $4::jsonb, $5, $6) returning id::text",
+    [publicationId, subject, intro, JSON.stringify(articleIds), recipients, createdBy || null]
+  );
+  return findIssue(publicationId, rows[0].id);
+}
+
+export async function findIssue(publicationId, id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query(`select ${ISSUE_COLUMNS} from newsletter_issues i left join users u on u.id = i.created_by where i.publication_id = $1 and i.id = $2`, [publicationId, id]);
+  return toIssue(rows[0]);
+}
+
+export async function listIssues(publicationId, { limit = 20 } = {}) {
+  const { rows } = await query(`select ${ISSUE_COLUMNS} from newsletter_issues i left join users u on u.id = i.created_by where i.publication_id = $1 order by i.created_at desc limit $2`, [publicationId, limit]);
+  return rows.map(toIssue);
+}
+
+/** Los boletines que quedaron a medio mandar, de todas las publicaciones (para la tarea diaria). */
+export async function sendingIssues() {
+  const { rows } = await query("select id::text, publication_id::text from newsletter_issues where status = 'sending' order by created_at");
+  return rows;
+}
+
+export async function deliveredEmails(issueId) {
+  const { rows } = await query("select email from newsletter_deliveries where issue_id = $1", [issueId]);
+  return new Set(rows.map((row) => row.email));
+}
+
+export async function recordDelivery(issueId, email, error = "") {
+  await query("insert into newsletter_deliveries (issue_id, email, error) values ($1, $2, $3) on conflict (issue_id, email) do update set error = excluded.error, sent_at = now()", [issueId, email, String(error || "").slice(0, 300)]);
+}
+
+/** Cuántos emails salieron en las últimas 24 horas, de todas las publicaciones (el límite de Resend es por cuenta). */
+export async function emailsLastDay() {
+  const { rows } = await query("select count(*)::int as n from newsletter_deliveries where sent_at > now() - interval '24 hours' and error = ''");
+  return rows[0].n;
+}
+
+export async function markIssueSent(issueId) {
+  await query("update newsletter_issues set status = 'sent', sent_at = now() where id = $1", [issueId]);
 }

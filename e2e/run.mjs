@@ -19,6 +19,10 @@ const PORT = 3021;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SCHEMA = "redactia_e2e";
 fs.mkdirSync(OUT, { recursive: true });
+// Los emails no se mandan: quedan como archivos en esta carpeta (server/email.js).
+const OUTBOX = path.join(OUT, "outbox");
+fs.rmSync(OUTBOX, { recursive: true, force: true });
+const inbox = () => (fs.existsSync(OUTBOX) ? fs.readdirSync(OUTBOX).sort().map((name) => JSON.parse(fs.readFileSync(path.join(OUTBOX, name), "utf8"))) : []);
 
 if (!/@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL || "")) {
   console.error("DATABASE_URL no es local: las pruebas de navegador solo corren contra la base de esta compu.");
@@ -40,7 +44,7 @@ await db.ensureSchema();
 const SETUP_CODE = "codigo de la prueba";
 const SUPER_PASSWORD = "nube faro queso tigre";
 
-const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", PIXABAY_API_KEY: "", SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", PIXABAY_API_KEY: "", RESEND_API_KEY: "", EMAIL_FROM: "", EMAIL_TEST_OUTBOX: OUTBOX, SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (chunk) => String(chunk).includes("RedactIA en") && resolve());
   server.on("exit", (code) => reject(new Error(`El servidor se cerró (${code}).`)));
@@ -363,6 +367,18 @@ try {
   await visitor.waitForSelector(".rx-comment-msg.ok");
   check((await visitor.locator(".rx-comments li").count()) === 0, "el comentario queda esperando a la redacción");
   await shot(visitor, "10b-opiniones");
+
+  // Boletín (etapa 6): el lector se suscribe desde la nota y confirma con el link del email.
+  await visitor.fill(".rx-newsletter [name=email]", "marta@vecinos.test");
+  await visitor.click(".rx-newsletter button");
+  await visitor.waitForSelector(".rx-newsletter-msg.ok");
+  check((await visitor.textContent(".rx-newsletter-msg")).includes("marta@vecinos.test"), "suscribirse al boletín: avisa que revise su email");
+  const confirmMail = inbox().find((mail) => mail.to[0] === "marta@vecinos.test");
+  check(Boolean(confirmMail) && confirmMail.from.startsWith('"Diario del Valle"'), "llega el email para confirmar, de la publicación");
+  await visitor.goto(confirmMail.text.match(/https?:\/\/\S+confirm\S+/)[0]);
+  await visitor.waitForSelector("text=ya estás suscripto");
+  check(inbox().some((mail) => mail.to[0] === "marta@vecinos.test" && /Bienvenido/.test(mail.subject)), "al confirmar, llega la bienvenida");
+  await shot(visitor, "10c-boletin-confirmado");
   await shot(visitor, "10-nota-publica");
   await visitor.context().close();
 
@@ -466,6 +482,23 @@ try {
   await reader.waitForSelector(".rx-comments li");
   check((await reader.textContent(".rx-comments li")).includes("Marta") && (await reader.textContent("[data-count=like]")) === "1", "el comentario publicado se ve en la nota, con el ♥ contado");
   await reader.context().close();
+
+  // Boletín: la IA escribe la entrada, prueba y envío.
+  await page.click(".tabs >> text=Boletín");
+  await page.waitForSelector("#compose");
+  check((await page.textContent(".stat b")) === "1" && (await page.locator("[data-note]:checked").count()) >= 1, "Boletín: un suscripto y las notas para elegir");
+  await page.click("#writeintro");
+  await page.waitForSelector("text=la IA escribió la entrada");
+  check((await page.inputValue("#intro")).includes("Hola:") && (await page.inputValue("#subject")) !== "", "la IA escribe la entrada y propone el asunto");
+  await page.click("#sendtest");
+  await page.waitForSelector("text=la prueba salió a");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.click("#compose button[type=submit]");
+  await page.waitForSelector("text=el boletín salió a 1 persona");
+  const issue = inbox().find((mail) => mail.to[0] === "marta@vecinos.test" && !/Bienvenido|Confirmá/.test(mail.subject));
+  check(Boolean(issue) && issue.html.includes("Corte de luz el martes en barrio Sur"), "el boletín le llega con las notas");
+  check((await page.locator(".issue:has-text('Mandado')").count()) === 1, "queda en Mandados");
+  await shot(page, "15-boletin");
 
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);

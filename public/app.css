@@ -276,3 +276,14 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .social-text { width: 100%; font: inherit; font-size: .95rem; line-height: 1.5; }
 .social-grid .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 @media (max-width: 760px) { .social-grid { grid-template-columns: 1fr; } }
+
+/* Boletín (etapa 6) */
+.stat-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin: 0 0 1rem; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1rem; display: grid; }
+.stat b { font-family: var(--serif); font-size: 1.8rem; line-height: 1.1; }
+.stat span { color: var(--muted); font-size: .85rem; }
+.pick-notes { list-style: none; padding: 0; margin: .4rem 0 1rem; display: grid; gap: .35rem; }
+.issues { list-style: none; padding: 0; margin: .4rem 0 0; display: grid; gap: .5rem; }
+.issue { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; }
+#compose .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+#compose .spacer { flex: 1; }
