@@ -46,6 +46,26 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - Audios y videos (etapa 4): un servicio de transcripción. Se elige y se presupuesta en esa etapa.
 - Todo se suma a la línea de Costos del superadmin de RedactIA desde el día uno.
 
+## Lo que trae de Brykko
+
+Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien, adaptado a varias publicaciones. Desde ahora lo nuevo se hace acá y el blog de Brykko no recibe más funciones (si no, se mantiene dos veces lo mismo).
+
+| De Brykko | En RedactIA | Etapa |
+|---|---|---|
+| Fotos: la IA dice qué buscar, mira hasta 8 candidatas por lugar y elige, con epígrafe según lo que se ve y crédito | Igual, pero primero las del material; las de banco van marcadas "Imagen ilustrativa" y cada sección decide si las usa (Policiales no) | 3a |
+| Fotos dentro del texto, en la sección que ilustran | La IA dice después de qué párrafo va cada foto; el editor la puede mover | 3a |
+| "Nuestras fotos": la biblioteca | La biblioteca de cada publicación: todas sus fotos, para volver a usarlas | 3a |
+| Elegir a mano: Pixabay, biblioteca, subir | Igual (Unsplash afuera hasta revisar sus condiciones para terceros) | 3a |
+| La nota como un diario: frase destacada, "Leé también", notas relacionadas, ■ al final, "Actualizada el", fuentes | Igual, en la vista previa y en la página pública | 3b |
+| Compartir (WhatsApp, Facebook, LinkedIn, copiar) e imagen para compartir 1200×630 | Igual | 3b |
+| API para que otro sitio muestre las notas | API con clave por publicación | 3b |
+| Temas de la semana con búsqueda web | Temas y agenda de la zona de cada publicación | 5 |
+| Posteos para redes: textos para Instagram, Facebook, LinkedIn y WhatsApp, imagen 1080×1080 con el color y el logo | Igual, por publicación | 6 |
+| Boletín cada dos semanas: suscripción con confirmación, baja con un clic, envío en tandas, la IA escribe la entrada | Igual, con el remitente de cada publicación (Resend) | 6 |
+| Opiniones: ♥, "¿Te sirvió?", comentarios, tablero | Igual, en la página pública | 6 |
+| "Usar esta nota" de las agencias | Versiones de una nota para otras publicaciones de la red | 7 |
+| Medición de costos | Ya está, por publicación y mes | — |
+
 ## Etapas
 
 ### 0. Base — hecha y en producción (2026-12-08, https://sv-redactor.vercel.app)
@@ -73,6 +93,8 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - El editor escribe (o pega lo que escribió) y la IA ayuda: títulos, copete, corrección, acortar, adaptar a redes.
 
 ### 3. API pública y fotos
+
+- Hecho, etapa 3a (2026-12-08), las fotos como en Brykko: la IA dice después de qué párrafo va cada foto del material; si la nota no trae fotos, al abrirla la IA busca en Pixabay (dice qué buscar, mira hasta 8 candidatas por lugar y elige, con epígrafe según lo que se ve), la portada y 1 o 2 de adentro según el formato. Salen como "Imagen ilustrativa · Foto: autor en Pixabay". Cada sección decide si usa fotos ilustrativas (Policiales no, de entrada). En el editor: la lista de fotos de la nota (portada, lugar de cada una, epígrafe, crédito, sacar), y agregar del material, de la biblioteca, de Pixabay o subiendo una. La biblioteca es de cada publicación; las fotos de banco se bajan (como pide Pixabay) y no se repiten entre notas. "Pedir cambios a la IA" no toca las fotos. **Necesita de vos**: `PIXABAY_API_KEY` en Vercel (sin ella, los botones de banco no aparecen). Las fotos siguen en la base (unos 240 KB cada una de banco): pasarlas a un almacenamiento de archivos antes de usarlo en serio.
 
 - Hecho (2026-12-08): página pública de cada publicación en `/s/{publicación}` (portada con las publicadas, filtro por sección, buscador sin importar tildes, páginas de 12) y `/s/{publicación}/{id}-{título}` con la nota; por ahora con `noindex` para no competir con el sitio que la publicación ya tiene. Las fotos se ven sin sesión solo si están en una nota publicada. "Vista previa" en el editor con el mismo diseño (`public/article-view.js`), y la pestaña "Archivo" del panel: todas las notas con buscador y filtros por estado, sección, autor y fechas.
 
@@ -110,3 +132,4 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - 2026-12-08: etapa 1 andando en local con la IA simulada (31 pruebas y la de navegador). Falta la clave de Anthropic propia de RedactIA para probarla de verdad.
 - 2026-12-08: etapa 0 en producción (Supabase por el pooler de transacciones, Vercel en gru1). Primer usuario con la pantalla de alta y `SETUP_CODE`; contraseñas con indicador de fuerza.
 - 2026-12-08: vista previa, página pública con `noindex` y archivo con buscador y filtros (41 pruebas y la de navegador).
+- 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (55 pruebas de unidad y API, y la de navegador).

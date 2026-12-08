@@ -23,6 +23,7 @@ import { FORMATS, QUICK_CHANGES, reviseArticle, writeFromMaterial } from "./ai.j
 import { MAX_FILES, STATUS_LABELS, canEdit, canTransition, cleanArticle, cleanUpload } from "./desk.js";
 import { cleanLinks, readLink } from "./links.js";
 import { articlePath, handleSite } from "./site.js";
+import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
 
 const MAX_BODY = 1_000_000;
 const limiter = createLoginLimiter();
@@ -399,7 +400,7 @@ async function articleOr404(publicationId, articleId) {
 route("GET", `${P}/desk`, async ({ req, params }) => {
   const { role } = await deskContext(req, params[0]);
   const [materials, articles, usage] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0])]);
-  return { role, materials, articles, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+  return { role, materials, articles, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
 });
 
 route("POST", `${P}/materials`, async ({ req, params, body }) => {
@@ -440,6 +441,7 @@ route(
 
 route("DELETE", `${P}/materials/${ID}/files/${ID}`, async ({ req, params }) => {
   await deskContext(req, params[0]);
+  if (await db.fileInUse(params[0], params[2])) fail(409, "Esa foto está en una nota: sacala de la nota primero.");
   await db.deleteMaterialFile(params[0], params[1], params[2]);
   return { ok: true };
 });
@@ -475,9 +477,8 @@ route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
   const { role } = await deskContext(req, params[0]);
   const current = await articleOr404(params[0], params[1]);
   if (!canEdit(role, current.status)) fail(403, current.status === "published" ? "Una nota publicada solo la cambia un editor." : "Esta nota no se puede cambiar.");
-  const [publication, material] = await Promise.all([db.findPublication(params[0]), current.materialId ? db.findMaterial(params[0], current.materialId) : null]);
-  const photoIds = (material?.files || []).filter((file) => file.mime.startsWith("image/")).map((file) => file.id);
-  const { article, error } = cleanArticle(body, current, { sections: publication.sections, photoIds });
+  const [publication, files] = await Promise.all([db.findPublication(params[0]), db.publicationPhotos(params[0], Array.isArray(body.photos) ? body.photos.map((photo) => photo?.fileId) : [])]);
+  const { article, error } = cleanArticle(body, current, { sections: publication.sections, files });
   if (error) fail(400, error);
   return { article: await db.updateArticle(params[0], current.id, article) };
 });
@@ -517,6 +518,80 @@ route("GET", `${P}/articles`, async ({ req, params, url }) => {
     db.findPublication(params[0]),
   ]);
   return { ...result, authors, items: result.items.map((item) => ({ ...item, publicUrl: item.status === "published" ? articlePath(publication, item) : null })) };
+});
+
+// ---------- Fotos (etapa 3a) ----------
+
+function bankOr503() {
+  const bank = photoBank();
+  if (!bank) fail(503, "Falta la clave de Pixabay (PIXABAY_API_KEY) en el servidor: no se pueden buscar fotos.");
+  return bank;
+}
+
+/** Guarda una foto del banco en la biblioteca (si ya estaba, devuelve esa). */
+const storeBankPhoto = (publicationId, photo, downloaded, caption = "") =>
+  db.addLibraryPhoto({ publicationId, source: "pixabay", sourceRef: `pixabay:${photo.id}`, name: `pixabay-${photo.id}`, ...downloaded, ...pixabayCredit(photo), caption });
+
+/** La biblioteca: todas las fotos de la publicación, las más nuevas primero. */
+route("GET", `${P}/photos`, async ({ req, params, url }) => {
+  await deskContext(req, params[0]);
+  return db.listLibrary(params[0], { source: url.searchParams.get("source") || "", offset: url.searchParams.get("offset") || 0 });
+});
+
+/** Buscar en el banco (Pixabay). Devuelve las candidatas sin bajarlas. */
+route("GET", `${P}/photos/search`, async ({ req, params, url }) => {
+  await deskContext(req, params[0]);
+  const bank = bankOr503();
+  const result = await bank.search(String(url.searchParams.get("q") || ""), url.searchParams.get("page") || 1).catch((error) => fail(error.status || 502, error.message));
+  return { more: result.more, photos: result.photos.map(({ id, preview, width, height, tags, author }) => ({ id, preview, width, height, tags, author })) };
+});
+
+/** Elegir una foto del banco: se baja y queda en la biblioteca. */
+route("POST", `${P}/photos/bank`, async ({ req, params, body }) => {
+  await deskContext(req, params[0]);
+  const bank = bankOr503();
+  const photo = await bank.byId(String(body.id || "")).catch(() => null);
+  if (!photo) fail(404, "No encontré esa foto en el banco.");
+  const downloaded = await bank.download(photo).catch(() => fail(502, "No se pudo bajar la foto. Probá con otra."));
+  return { photo: await storeBankPhoto(params[0], photo, downloaded) };
+});
+
+/** Subir una foto suelta a la biblioteca (achicada en el navegador, como las del material). */
+route(
+  "POST",
+  `${P}/photos`,
+  async ({ req, params, body }) => {
+    await deskContext(req, params[0]);
+    const file = cleanUpload(body);
+    if (file.error) fail(400, file.error);
+    if (!file.mime.startsWith("image/")) fail(400, "Acá van solo fotos (JPG, PNG o WebP).");
+    return { photo: await db.addLibraryPhoto({ publicationId: params[0], source: "upload", ...file }) };
+  },
+  { maxBody: 4_400_000 }
+);
+
+/**
+ * La IA busca fotos ilustrativas para lo que le falta a la nota (la portada y las de adentro según el formato): dice
+ * qué buscar, mira las candidatas y elige. Las agrega a la nota y la guarda.
+ */
+route("POST", `${P}/articles/${ID}/illustrate`, async ({ req, params }) => {
+  const { role } = await deskContext(req, params[0]);
+  const current = await articleOr404(params[0], params[1]);
+  if (!canEdit(role, current.status)) fail(403, "Tu rol no permite cambiar esta nota.");
+  const publication = await db.findPublication(params[0]);
+  const section = publication.sections.find((item) => item.name === current.section);
+  if (section && !section.stockPhotos) fail(400, `La sección ${section.name} no usa fotos ilustrativas (se cambia en Configuración).`);
+  const slots = missingSlots(current);
+  if (!slots.length) fail(400, "La nota ya tiene sus fotos. Para cambiarlas, sacá alguna primero.");
+  const bank = bankOr503();
+  const avoid = await db.stockRefs(params[0]);
+  const result = await runAi(params[0], (config) => illustrate({ publication, article: current, slots, bank, ai: config, avoid, store: (photo, downloaded, caption) => storeBankPhoto(params[0], photo, downloaded, caption) }));
+  if (!result.photos.length) fail(404, "No encontré fotos que sirvan para esta nota. Probá buscando a mano.");
+  const cover = result.photos.filter((photo) => photo.slot === "cover");
+  const inner = result.photos.filter((photo) => photo.slot !== "cover");
+  const photos = [...cover, ...(current.photos || []), ...inner].map(({ slot, ...photo }) => photo);
+  const ai = { ...(current.ai || {}), costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
+  return { article: await db.updateArticle(params[0], current.id, { ...current, photos, ai }), added: result.photos.length };
 });
 
 /** Las fotos de las notas publicadas, para la página pública (sin sesión). Las demás no se pueden ver así. */

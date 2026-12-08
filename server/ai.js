@@ -58,10 +58,11 @@ export function saveTool(sections) {
           items: {
             type: "object",
             additionalProperties: false,
-            required: ["numero", "epigrafe"],
+            required: ["numero", "epigrafe", "despues_del_parrafo"],
             properties: {
               numero: { type: "integer", description: "El número de la foto en el material (Foto 1, Foto 2…)." },
               epigrafe: { type: "string", description: "Qué se ve en la foto, en relación con la noticia. Solo lo que se ve o lo que dice el material." },
+              despues_del_parrafo: { type: "integer", description: "0 para la portada (la primera foto). Para las demás, el número del párrafo del cuerpo después del cual va (contando todos los párrafos desde 1, sin los subtítulos): junto a lo que ilustra." },
             },
           },
         },
@@ -142,7 +143,9 @@ export function articleFromDraft(input = {}, { sections = [], photos = [] } = {}
   const chosen = [];
   for (const item of Array.isArray(input.fotos) ? input.fotos : []) {
     const fileId = photos[Number(item?.numero) - 1];
-    if (fileId && !chosen.some((photo) => photo.fileId === fileId)) chosen.push({ fileId, caption: clean(item?.epigrafe, 300) });
+    if (!fileId || chosen.some((photo) => photo.fileId === fileId)) continue;
+    const after = Number.parseInt(item?.despues_del_parrafo, 10);
+    chosen.push({ fileId, caption: clean(item?.epigrafe, 300), after: chosen.length && after > 0 ? Math.min(after, 200) : null });
   }
   return {
     format: FORMATS[input.formato] ? input.formato : "noticia",
@@ -251,24 +254,22 @@ export const QUICK_CHANGES = {
 
 /**
  * Reescribe la nota según lo que pide el editor, con el mismo material a mano para no inventar.
- * Las fotos que la nota ya tiene se mantienen salvo que el pedido diga otra cosa.
+ * Las fotos no las toca: se cambian en el editor.
  */
 export async function reviseArticle({ apiKey, createClient, model = MODEL, publication, article, material = null, files = [], instruction }) {
-  const photos = files.filter((file) => IMAGE_TYPES.includes(file.mime)).map((file) => file.id);
-  const current = { ...article, photos: (article.photos || []).map((photo) => ({ ...photo, number: photos.indexOf(photo.fileId) + 1 })) };
-  const photoLine = current.photos.length ? `\nLas fotos que tiene ahora (por número del material): ${current.photos.map((photo) => `Foto ${photo.number}: ${photo.caption}`).join(" | ")}. Mantenelas salvo que el pedido diga otra cosa.` : "";
+  const photoLine = "\nLas fotos no las cambiás vos: devolvé fotos vacío.";
   const content = [
     { type: "text", text: `Esta es la nota como está ahora:\n\n${articleAsText(article)}${photoLine}\n\nLo que pide la redacción (hacelo, respetando las reglas de oro): ${clean(instruction, 1000)}\n\nDevolvé la nota completa con guardar_noticia, también lo que no cambia.${material ? "\n\nEl material original, para no inventar:" : ""}` },
     ...(material ? materialContent(material, files) : []),
   ];
   const result = await run({ apiKey, createClient, model, system: systemPrompt(publication), tools: [saveTool(publication.sections)], messages: [{ role: "user", content }] });
-  const revised = articleFromDraft(result.input, { sections: publication.sections, photos });
+  const revised = articleFromDraft(result.input, { sections: publication.sections });
   if (!revised.title || !revised.body) throw Object.assign(new Error("La nota llegó vacía. Probá de nuevo."), { usage: result.usage, costUsd: result.costUsd });
   // Los títulos nuevos se suman a los que ya había, sin repetir; lo ya confirmado sigue confirmado.
   const titleOptions = [...new Set([...revised.titleOptions, ...(article.titleOptions || [])])].slice(0, 8);
   const done = new Set((article.toConfirm || []).filter((item) => item.done).map((item) => item.text));
   return {
-    article: { ...revised, titleOptions, toConfirm: revised.toConfirm.map((item) => ({ ...item, done: done.has(item.text) })), sources: revised.sources.length ? revised.sources : article.sources || [] },
+    article: { ...revised, photos: article.photos || [], titleOptions, toConfirm: revised.toConfirm.map((item) => ({ ...item, done: done.has(item.text) })), sources: revised.sources.length ? revised.sources : article.sources || [] },
     usage: result.usage,
     model: result.model,
     costUsd: result.costUsd,

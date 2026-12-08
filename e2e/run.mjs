@@ -40,7 +40,7 @@ await db.ensureSchema();
 const SETUP_CODE = "codigo de la prueba";
 const SUPER_PASSWORD = "nube faro queso tigre";
 
-const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", PIXABAY_API_KEY: "", SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (chunk) => String(chunk).includes("RedactIA en") && resolve());
   server.on("exit", (code) => reject(new Error(`El servidor se cerró (${code}).`)));
@@ -214,14 +214,14 @@ try {
   check((await carla.inputValue("#title")).includes("Corte de luz el martes en barrio Sur"), "la nota sale del material");
   check((await carla.textContent(".status")) === "Borrador", "la nota nueva es un borrador");
   check((await carla.locator("#checklist li").count()) === 2, "trae lo que falta confirmar");
-  check((await carla.locator(".photo.on").count()) === 1 && (await carla.locator(".badge:has-text('Portada')").count()) === 1, "la foto del material quedó como portada");
+  check((await carla.locator(".note-photo").count()) === 1 && (await carla.locator(".note-photo .badge:has-text('Portada')").count()) === 1, "la foto del material quedó como portada");
   check((await carla.locator("[data-status=published]").count()) === 0, "una redactora no puede publicar");
   await shot(carla, "06-nota-celular");
 
   // Corrige, confirma un dato y la manda a revisión.
   await carla.fill("#title", "Corte de luz el martes en barrio Sur, de 8 a 12");
   await carla.locator("#checklist input").first().check();
-  await carla.locator(".photo [data-caption]").first().fill("La cuadrilla de la cooperativa.");
+  await carla.locator(".note-photo [data-caption]").first().fill("La cuadrilla de la cooperativa.");
   await carla.click("#save");
   await carla.waitForSelector("text=la nota quedó guardada");
   check((await carla.inputValue("#title")) === "Corte de luz el martes en barrio Sur, de 8 a 12", "guardar la nota");
@@ -329,6 +329,55 @@ try {
   check(await visitor.$eval(".rx-cover img", (img) => img.complete && img.naturalWidth > 0), "la foto de portada se ve sin sesión");
   await shot(visitor, "10-nota-publica");
   await visitor.context().close();
+
+  // Fotos (etapa 3a): una noticia sin fotos en el material; la IA busca las ilustrativas sola al abrirla.
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("#material");
+  await page.fill("#mtext", "Reasfaltan la avenida principal desde el lunes.\nLo informó el municipio.");
+  await page.click("summary:has-text('Opciones para la IA')");
+  await page.selectOption("#mformat", "noticia");
+  await page.click("[data-write]");
+  await page.waitForSelector("text=la IA sumó 2 fotos ilustrativas", { timeout: 30000 });
+  check((await page.locator(".note-photo").count()) === 2 && (await page.locator(".note-photo .rx-credit:has-text('Imagen ilustrativa')").count()) === 2, "sin fotos en el material, la IA suma la portada y una de adentro, marcadas como ilustrativas");
+  check((await page.inputValue(".note-photo:nth-child(2) [data-after]")) === "2", "la foto de adentro va después del párrafo que eligió la IA");
+  check(new URL(page.url()).search === "", "la dirección queda limpia (no vuelve a buscar al recargar)");
+  // La biblioteca: una foto que ya tiene la publicación (la del corte de luz).
+  await page.click("[data-picker=library]");
+  await page.waitForSelector(".picker-grid .pick");
+  const libraryCount = await page.locator(".picker-grid .pick").count();
+  await page.locator(".picker-grid .pick:not(:has(.pick-tag))").first().click();
+  await page.waitForSelector(".picker-overlay", { state: "detached" });
+  check(libraryCount >= 3 && (await page.locator(".note-photo").count()) === 3, "agregar una foto de la biblioteca");
+  // Pixabay (el banco de prueba): buscar y elegir.
+  await page.click("[data-picker=bank]");
+  await page.fill("#banksearch input", "asfalto");
+  await page.click("#banksearch button");
+  await page.waitForSelector(".picker-grid .pick[data-bank]");
+  await page.locator(".picker-grid .pick[data-bank]").nth(5).click();
+  await page.waitForSelector(".picker-overlay", { state: "detached" });
+  check((await page.locator(".note-photo").count()) === 4 && (await page.locator(".note-photo:last-child .rx-credit").textContent()).includes("en Pixabay"), "elegir una foto de Pixabay: llega con su crédito");
+  // La propia de portada, en otro lugar la ilustrativa; guardar.
+  await page.click(".note-photo:nth-child(3) [data-cover]");
+  check((await page.locator(".note-photo:first-child .rx-credit").count()) === 0, "una foto propia pasa a ser la portada");
+  await page.selectOption(".note-photo:nth-child(2) [data-after]", "1");
+  await page.click(".note-photo:last-child [data-remove]");
+  await page.click("#save");
+  await page.waitForSelector("text=la nota quedó guardada");
+  check((await page.locator(".note-photo").count()) === 3 && (await page.inputValue(".note-photo:nth-child(2) [data-after]")) === "1", "guardar el orden, el lugar y lo que se sacó");
+  await page.click("#preview");
+  await page.waitForSelector(".preview-overlay .rx-title");
+  const previewOrder = await page.$$eval(".preview-overlay .rx-body > *", (nodes) => nodes.map((node) => node.tagName));
+  check(previewOrder[0] === "P" && previewOrder[1] === "FIGURE", "en la vista previa, la foto va después del párrafo elegido");
+  check((await page.locator(".preview-overlay figcaption:has-text('Imagen ilustrativa')").count()) === 2, "la vista previa muestra la marca y el crédito");
+  await shot(page, "11-fotos-vista-previa");
+  await page.keyboard.press("Escape");
+  await shot(page, "11b-fotos-editor");
+
+  // Configuración: Policiales sin fotos ilustrativas.
+  await page.click(".tabs >> text=Configuración");
+  await page.waitForSelector("#sections");
+  const stock = await page.$$eval(".section-row", (rows) => rows.map((row) => `${row.querySelector("input[type=text]").value}:${row.querySelector("[data-stock]").checked}`));
+  check(stock.includes("Policiales:false") && stock.includes("Política:true"), `Policiales no usa fotos ilustrativas; las demás sí (${stock.join(", ")})`);
 
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);

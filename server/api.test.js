@@ -66,7 +66,7 @@ test("API: login, publications, team and invitations", { skip: !URL_OK && "DATAB
   const updated = await sup("PUT", `/api/publications/${pub.id}`, { voice: "Directa", sections: [{ name: "Locales", color: "#112233" }] });
   assert.equal(updated.data.publication.voice, "Directa");
   assert.equal(updated.data.publication.zone, "Alta Gracia");
-  assert.deepEqual(updated.data.publication.sections, [{ name: "Locales", color: "#112233" }]);
+  assert.deepEqual(updated.data.publication.sections, [{ name: "Locales", color: "#112233", stockPhotos: true }]);
   assert.equal((await sup("PUT", `/api/publications/${pub.id}`, { name: "" })).status, 400);
 
   // Invitar a una administradora nueva: crea su cuenta al aceptar.

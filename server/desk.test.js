@@ -23,16 +23,18 @@ test("who can edit a note", () => {
 });
 
 test("an edit keeps what does not come, and the chosen title stays among the options", () => {
-  const { article } = cleanArticle({ title: "  Nuevo   título ", body: "Otro\r\ntexto" }, current, { sections, photoIds: ["f1"] });
+  const { article } = cleanArticle({ title: "  Nuevo   título ", body: "Otro\r\ntexto" }, current, { sections, files: [{ id: "f1" }] });
   assert.equal(article.title, "Nuevo título");
   assert.deepEqual(article.titleOptions, ["Nuevo título", "Viejo", "Opción"]);
   assert.equal(article.body, "Otro\ntexto");
   assert.equal(article.section, "Locales");
 });
 
-test("photos only from the note's material, no repeats; bad input is rejected", () => {
-  const { article } = cleanArticle({ photos: [{ fileId: "f2", caption: "Dos" }, { fileId: "ajena", caption: "x" }, { fileId: "f2", caption: "otra" }] }, current, { sections, photoIds: ["f1", "f2"] });
-  assert.deepEqual(article.photos, [{ fileId: "f2", caption: "Dos" }]);
+test("photos only from the publication, no repeats, credit from the server; bad input is rejected", () => {
+  const { article } = cleanArticle({ photos: [{ fileId: "f2", caption: "Dos" }, { fileId: "ajena", caption: "x" }, { fileId: "f2", caption: "otra" }] }, current, { sections, files: [{ id: "f1" }, { id: "f2", credit: "Ana en Pixabay", creditUrl: "https://pixabay.com/users/ana-1/", illustrative: true }] });
+  assert.deepEqual(article.photos, [{ fileId: "f2", caption: "Dos", after: null, credit: "Ana en Pixabay", creditUrl: "https://pixabay.com/users/ana-1/", illustrative: true }], "el crédito lo pone el servidor");
+  const forged = cleanArticle({ photos: [{ fileId: "f1", caption: "Uno" }, { fileId: "f2", caption: "Dos", after: "3", illustrative: false, credit: "Yo" }] }, current, { sections, files: [{ id: "f1" }, { id: "f2", credit: "Ana en Pixabay", illustrative: true }] }).article;
+  assert.deepEqual(forged.photos[1], { fileId: "f2", caption: "Dos", after: 3, credit: "Ana en Pixabay", creditUrl: "", illustrative: true }, "no se puede borrar la marca de ilustrativa ni cambiar el crédito");
   assert.match(cleanArticle({ title: "" }, current, { sections }).error, /título/);
   assert.match(cleanArticle({ section: "Inventada" }, current, { sections }).error, /sección/);
   assert.match(cleanArticle({ format: "poema" }, current, { sections }).error, /formato/);

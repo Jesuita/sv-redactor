@@ -24,9 +24,17 @@ export function can(role, action) {
 /** Colores para las secciones nuevas, en orden. */
 export const SECTION_COLORS = ["#d23a2f", "#1f6feb", "#1a7f37", "#9a6700", "#8250df", "#bf3989", "#0a7ea4", "#57606a"];
 
+/**
+ * Si una sección usa fotos de banco ("Imagen ilustrativa") cuando el material no trae. Policiales no: una foto
+ * genérica en un hecho real puede confundir (o señalar a alguien).
+ */
+export function stockByDefault(name) {
+  return !/polic|judicial|seguridad|necrol/i.test(String(name || ""));
+}
+
 /** Las secciones con las que arranca una publicación nueva (se cambian en su configuración). */
 export const DEFAULT_SECTIONS = ["Locales", "Política", "Economía", "Sociedad", "Policiales", "Deportes", "Cultura", "Opinión"]
-  .map((name, index) => ({ name, color: SECTION_COLORS[index % SECTION_COLORS.length] }));
+  .map((name, index) => ({ name, color: SECTION_COLORS[index % SECTION_COLORS.length], stockPhotos: stockByDefault(name) }));
 
 export const LANGUAGES = { "es-AR": "Castellano rioplatense (Argentina)", "es": "Castellano neutro", "en": "English" };
 
@@ -55,7 +63,7 @@ export function cleanSections(list) {
     if (!name || !key || seen.has(key)) continue;
     seen.add(key);
     const color = COLOR.test(String(item?.color || "")) ? String(item.color).toLowerCase() : SECTION_COLORS[out.length % SECTION_COLORS.length];
-    out.push({ name, color });
+    out.push({ name, color, stockPhotos: typeof item?.stockPhotos === "boolean" ? item.stockPhotos : stockByDefault(name) });
     if (out.length >= 20) break;
   }
   return out;

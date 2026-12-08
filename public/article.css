@@ -10,6 +10,8 @@
 .rx-figure img { width: 100%; height: auto; display: block; border-radius: 4px; background: #f1eee8; }
 .rx-figure figcaption { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .85rem; color: #6b6760; margin-top: .45rem; line-height: 1.4; }
 .rx-cover { margin-top: 0; }
+.rx-credit { color: #8a857c; font-size: .78rem; white-space: nowrap; }
+.rx-credit a { color: inherit; }
 .rx-body { font-size: 1.12rem; line-height: 1.7; }
 .rx-body p { margin: 0 0 1.1rem; }
 .rx-body > p:first-child::first-letter { float: left; font-size: 3.4em; line-height: .85; padding: .08em .1em 0 0; font-weight: 700; }

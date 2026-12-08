@@ -9,6 +9,16 @@ export function createTestClient() {
     const content = messages[0].content;
     const texts = content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
     const photos = content.filter((part) => part.type === "image").length;
+    const reply = (name, input) => ({ model: "claude-opus-5-5", stop_reason: "tool_use", usage: { input_tokens: 2000 + photos * 300, output_tokens: 200 }, content: [{ type: "tool_use", id: "toolu_test", name, input }] });
+    // Fotos (server/photos.js): qué buscar en cada lugar y, después, la segunda candidata de cada uno.
+    if (tools[0]?.name === "elegir_fotos") {
+      const places = [...(texts.match(/Lugares: (.+)/)?.[1] || "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+      return reply("elegir_fotos", { fotos: places.map((lugar, index) => ({ lugar, busqueda: lugar === "portada" ? "power lines" : "city street", epigrafe: lugar === "portada" ? "Un tendido eléctrico (prueba)." : `Una calle de barrio (prueba ${index}).`, despues_del_parrafo: lugar === "portada" ? 0 : index + 1 })) });
+    }
+    if (tools[0]?.name === "elegir_entre_fotos") {
+      const places = [...texts.matchAll(/Lugar "([^"]+)"/g)].map((match) => match[1]);
+      return reply("elegir_entre_fotos", { elecciones: places.map((lugar, index) => ({ lugar, numero: index + 2, epigrafe: `Lo que se ve en la foto elegida para ${lugar} (prueba).` })) });
+    }
     const material = (texts.match(/<material>\n?(?:Texto:\n)?([\s\S]*?)\n?<\/material>/) || [])[1] || "";
     const firstLine = material.split("\n").map((row) => row.trim()).find(Boolean) || "Novedad en la ciudad";
     const subject = firstLine.replace(/[.!¡]+$/g, "").slice(0, 70);
@@ -29,7 +39,7 @@ export function createTestClient() {
             { subtitulo: "", parrafos: [`${subject}, de acuerdo con la información que llegó a la redacción.`, "Este párrafo lo escribió la IA simulada para las pruebas."] },
             { subtitulo: "Qué se sabe", parrafos: ["Solo lo que dice el material: la IA no agrega datos."] },
           ],
-      fotos: photos ? [{ numero: 1, epigrafe: "La foto que llegó con el material (prueba)." }] : [],
+      fotos: revising ? [] : photos ? [{ numero: 1, epigrafe: "La foto que llegó con el material (prueba).", despues_del_parrafo: 0 }, ...(photos > 1 ? [{ numero: 2, epigrafe: "La segunda foto del material (prueba).", despues_del_parrafo: 1 }] : [])] : [],
       falta_confirmar: revising ? ["Confirmar la fecha exacta del anuncio."] : ["Confirmar la fecha exacta del anuncio.", "Falta la palabra de la otra parte."],
       fuentes: [],
     };

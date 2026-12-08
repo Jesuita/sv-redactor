@@ -35,7 +35,7 @@ const draft = {
   titulos: ["Ganó el club local", "Otro título", ""],
   copete: "El club ganó 2 a 1.",
   bloques: [{ subtitulo: "", parrafos: ["Primer párrafo.", " "] }, { subtitulo: "El partido", parrafos: ["Segundo."] }],
-  fotos: [{ numero: 2, epigrafe: "El gol." }, { numero: 9, epigrafe: "No existe." }, { numero: 2, epigrafe: "Repetida." }],
+  fotos: [{ numero: 2, epigrafe: "El gol.", despues_del_parrafo: 0 }, { numero: 9, epigrafe: "No existe.", despues_del_parrafo: 1 }, { numero: 2, epigrafe: "Repetida.", despues_del_parrafo: 1 }, { numero: 1, epigrafe: "La hinchada.", despues_del_parrafo: 2 }],
   falta_confirmar: ["El nombre del goleador."],
   fuentes: [{ titulo: "Mala", url: "javascript:alert(1)" }, { titulo: "Buena", url: "https://example.com" }],
 };
@@ -70,7 +70,7 @@ test("the draft becomes an article: photos by number, valid section, clean sourc
   assert.equal(article.title, "Ganó el club local");
   assert.deepEqual(article.titleOptions, ["Ganó el club local", "Otro título"]);
   assert.equal(article.body, "Primer párrafo.\n\n## El partido\n\nSegundo.");
-  assert.deepEqual(article.photos, [{ fileId: "f2", caption: "El gol." }]);
+  assert.deepEqual(article.photos, [{ fileId: "f2", caption: "El gol.", after: null }, { fileId: "f1", caption: "La hinchada.", after: 2 }], "la portada no lleva lugar; las de adentro, después de su párrafo");
   assert.deepEqual(article.toConfirm, [{ text: "El nombre del goleador.", done: false }]);
   assert.deepEqual(article.sources, [{ title: "Buena", url: "https://example.com" }]);
   assert.equal(articleFromDraft({ ...draft, seccion: "Inventada", formato: "x" }, { sections: publication.sections }).section, "Locales");
@@ -84,7 +84,8 @@ test("writing: no forced tool, no web search unless asked, cost is measured", as
   assert.deepEqual(calls[0].tools.map((tool) => tool.name), ["guardar_noticia"]);
   assert.deepEqual(calls[0].tools[0].input_schema.properties.seccion.enum, ["Locales", "Deportes"]);
   assert.match(calls[0].messages[0].content[0].text, /Escribí una breve[\s\S]*Que sea corta[\s\S]*No busques en la web/);
-  assert.deepEqual(result.article.photos, [{ fileId: "f2", caption: "El gol." }]);
+  assert.deepEqual(result.article.photos.map((photo) => photo.fileId), ["f2", "f1"]);
+  assert.deepEqual(calls[0].tools[0].input_schema.properties.fotos.items.required, ["numero", "epigrafe", "despues_del_parrafo"]);
   assert.equal(result.costUsd, costUsd("claude-opus-5-5", { inputTokens: 1000, outputTokens: 500, searches: 1 }));
 
   const withSearch = fakeClient(draft);
@@ -100,7 +101,7 @@ test("writing fails clearly on refusal or missing tool call, with the cost attac
   await assert.rejects(writeFromMaterial({ apiKey: "k", createClient: empty.createClient, publication, material: { text: "x", links: [] } }), /no devolvió/);
 });
 
-test("revising keeps confirmed items, adds new titles and keeps sources", async () => {
+test("revising keeps confirmed items, photos, adds new titles and keeps sources", async () => {
   const { calls, createClient } = fakeClient({ ...draft, titulos: ["Título nuevo"], falta_confirmar: ["El nombre del goleador.", "Algo nuevo."], fuentes: [] });
   const article = {
     format: "noticia",
@@ -116,7 +117,8 @@ test("revising keeps confirmed items, adds new titles and keeps sources", async 
   };
   const files = [{ id: "f1", mime: "image/jpeg", data: Buffer.from("x") }, { id: "f2", mime: "image/jpeg", data: Buffer.from("y") }];
   const result = await reviseArticle({ apiKey: "k", createClient, publication, article, material: { text: "m", links: [] }, files, instruction: "Más corta" });
-  assert.match(calls[0].messages[0].content[0].text, /Título: Título viejo[\s\S]*Foto 2: El gol\.[\s\S]*Más corta/);
+  assert.match(calls[0].messages[0].content[0].text, /Título: Título viejo[\s\S]*Las fotos no las cambiás vos[\s\S]*Más corta/);
+  assert.deepEqual(result.article.photos, article.photos, "pedir cambios no toca las fotos");
   assert.deepEqual(result.article.titleOptions, ["Título nuevo", "Título viejo"]);
   assert.deepEqual(result.article.toConfirm, [{ text: "El nombre del goleador.", done: true }, { text: "Algo nuevo.", done: false }]);
   assert.deepEqual(result.article.sources, [{ title: "Vieja", url: "https://old.com" }]);

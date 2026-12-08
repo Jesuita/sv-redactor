@@ -3,7 +3,7 @@
  * existe; en producción, en su proyecto de Supabase. Las tablas se crean solas al arrancar (`ensureSchema`).
  */
 import pg from "pg";
-import { DEFAULT_SECTIONS } from "./publications.js";
+import { DEFAULT_SECTIONS, stockByDefault } from "./publications.js";
 
 let pool = null;
 let ready = null;
@@ -149,6 +149,17 @@ async function createDeskTables(db) {
     )
   `);
   await db.query("create index if not exists idx_material_files_material on material_files(material_id, created_at)");
+  // La biblioteca de fotos (etapa 3a): las de banco y las subidas sueltas no tienen material. `source`: material,
+  // upload o pixabay; `source_ref` ("pixabay:123") evita bajar dos veces la misma; `credit` es "Ana en Pixabay".
+  await db.query(`
+    alter table material_files alter column material_id drop not null;
+    alter table material_files add column if not exists source text not null default 'material';
+    alter table material_files add column if not exists source_ref text not null default '';
+    alter table material_files add column if not exists credit text not null default '';
+    alter table material_files add column if not exists credit_url text not null default '';
+    alter table material_files add column if not exists caption text not null default ''
+  `);
+  await db.query("create index if not exists idx_material_files_library on material_files(publication_id, created_at desc)");
   await db.query(`
     create table if not exists articles (
       id uuid primary key default gen_random_uuid(),
@@ -200,7 +211,7 @@ const toPublication = (row) =>
     audience: row.audience,
     zone: row.zone,
     styleRules: row.style_rules,
-    sections: Array.isArray(row.sections) && row.sections.length ? row.sections : DEFAULT_SECTIONS,
+    sections: Array.isArray(row.sections) && row.sections.length ? row.sections.map((section) => ({ ...section, stockPhotos: typeof section.stockPhotos === "boolean" ? section.stockPhotos : stockByDefault(section.name) })) : DEFAULT_SECTIONS,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -461,6 +472,59 @@ export async function deleteMaterialFile(publicationId, materialId, fileId) {
 export async function materialFilesWithData(materialId) {
   const { rows } = await query("select id::text, name, mime, data from material_files where material_id = $1 order by created_at", [materialId]);
   return rows;
+}
+
+/** Una foto suelta de la biblioteca (de un banco o subida sin material). Si ya estaba (`sourceRef`), devuelve esa. */
+export async function addLibraryPhoto({ publicationId, source, sourceRef = "", name = "", mime, data, width = null, height = null, credit = "", creditUrl = "", caption = "" }) {
+  if (sourceRef) {
+    const { rows } = await query(`select ${LIBRARY_COLUMNS} from material_files f where f.publication_id = $1 and f.source_ref = $2 limit 1`, [publicationId, sourceRef]);
+    if (rows[0]) return toLibraryPhoto(rows[0]);
+  }
+  const { rows } = await query(
+    `insert into material_files (material_id, publication_id, source, source_ref, name, mime, size, width, height, data, credit, credit_url, caption)
+     values (null, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning ${LIBRARY_COLUMNS.replace(/f\./g, "")}`,
+    [publicationId, source, sourceRef, name, mime, data.length, width, height, data, credit, creditUrl, caption]
+  );
+  return toLibraryPhoto(rows[0]);
+}
+
+const LIBRARY_COLUMNS = "f.id::text, f.source, f.source_ref, f.name, f.mime, f.width, f.height, f.credit, f.credit_url, f.caption, f.created_at";
+const toLibraryPhoto = (row) =>
+  row && { id: row.id, source: row.source, sourceRef: row.source_ref, name: row.name, mime: row.mime, width: row.width, height: row.height, credit: row.credit, creditUrl: row.credit_url, caption: row.caption, illustrative: row.source === "pixabay", createdAt: row.created_at };
+
+/** Las fotos de la publicación (material, subidas y de banco), las más nuevas primero. */
+export async function listLibrary(publicationId, { source = "", limit = 48, offset = 0 } = {}) {
+  const params = [publicationId];
+  let filter = "";
+  if (["material", "upload", "pixabay"].includes(source)) {
+    params.push(source);
+    filter = ` and f.source = $${params.length}`;
+  }
+  const [{ rows }, count] = await Promise.all([
+    query(`select ${LIBRARY_COLUMNS} from material_files f where f.publication_id = $1 and f.mime like 'image/%'${filter} order by f.created_at desc limit $${params.length + 1} offset $${params.length + 2}`, [...params, Math.min(Math.max(Number(limit) || 48, 1), 100), Math.max(Number(offset) || 0, 0)]),
+    query(`select count(*)::int as n from material_files f where f.publication_id = $1 and f.mime like 'image/%'${filter}`, params),
+  ]);
+  return { items: rows.map(toLibraryPhoto), total: count.rows[0].n };
+}
+
+/** Las fotos de esa publicación entre `ids`, con su crédito (para guardar una nota). */
+export async function publicationPhotos(publicationId, ids = []) {
+  const list = [...new Set(ids.filter(isUuid))];
+  if (!list.length) return [];
+  const { rows } = await query(`select ${LIBRARY_COLUMNS} from material_files f where f.publication_id = $1 and f.mime like 'image/%' and f.id = any($2::uuid[])`, [publicationId, list]);
+  return rows.map(toLibraryPhoto);
+}
+
+/** Las fotos de banco que la publicación ya tiene ("pixabay:123"): la IA no las vuelve a elegir, para variar. */
+export async function stockRefs(publicationId) {
+  const { rows } = await query("select source_ref from material_files where publication_id = $1 and source_ref <> ''", [publicationId]);
+  return rows.map((row) => row.source_ref);
+}
+
+/** Si una foto está en alguna nota (no se puede borrar). */
+export async function fileInUse(publicationId, fileId) {
+  const { rows } = await query("select 1 from articles where publication_id = $1 and photos @> jsonb_build_array(jsonb_build_object('fileId', $2::text)) limit 1", [publicationId, fileId]);
+  return rows.length > 0;
 }
 
 /** Un archivo con su contenido, solo si es de esa publicación. */

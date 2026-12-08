@@ -308,10 +308,11 @@ function renderEmpty(main, user) {
 
 // ---------- Configuración (y nueva publicación) ----------
 
-function sectionRow(section = { name: "", color: "#57606a" }) {
+function sectionRow(section = { name: "", color: "#57606a", stockPhotos: true }) {
   return `<div class="section-row">
     <input type="text" value="${esc(section.name)}" aria-label="Nombre de la sección" maxlength="40" placeholder="Nombre de la sección">
     <input type="color" value="${esc(section.color)}" aria-label="Color de la sección">
+    <label class="check" title="Si el material no trae fotos, la IA puede buscar fotos de banco (salen como «Imagen ilustrativa»)"><input type="checkbox" data-stock ${section.stockPhotos === false ? "" : "checked"}> Fotos ilustrativas</label>
     <button class="secondary" type="button" data-remove aria-label="Quitar la sección">✕</button>
   </div>`;
 }
@@ -322,7 +323,7 @@ function renderPublicationForm(main, pub) {
   const languages = Object.entries(state.me.languages).map(([id, label]) => `<option value="${id}"${id === data.language ? " selected" : ""}>${esc(label)}</option>`).join("");
   const sections = data.sections || [
     { name: "Locales", color: "#d23a2f" }, { name: "Política", color: "#1f6feb" }, { name: "Economía", color: "#1a7f37" }, { name: "Sociedad", color: "#9a6700" },
-    { name: "Policiales", color: "#8250df" }, { name: "Deportes", color: "#bf3989" }, { name: "Cultura", color: "#0a7ea4" }, { name: "Opinión", color: "#57606a" },
+    { name: "Policiales", color: "#8250df", stockPhotos: false }, { name: "Deportes", color: "#bf3989" }, { name: "Cultura", color: "#0a7ea4" }, { name: "Opinión", color: "#57606a" },
   ];
   main.innerHTML = `
     <h1>${isNew ? "Nueva publicación" : "Configuración"}</h1>
@@ -349,6 +350,7 @@ function renderPublicationForm(main, pub) {
       </div>
       <div class="card">
         <h3>Secciones</h3>
+        <p class="muted small">«Fotos ilustrativas»: si el material no trae fotos, la IA busca en un banco y salen marcadas como ilustrativas. Conviene apagarlo en Policiales.</p>
         <div class="sections" id="sections">${sections.map(sectionRow).join("")}</div>
         <button class="secondary" type="button" id="addsection">+ Agregar sección</button>
       </div>
@@ -382,7 +384,7 @@ function renderPublicationForm(main, pub) {
       audience: form.audience.value,
       voice: form.voice.value,
       styleRules: form.styleRules.value,
-      sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("input[type=text]").value, color: row.querySelector("input[type=color]").value })),
+      sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("input[type=text]").value, color: row.querySelector("input[type=color]").value, stockPhotos: row.querySelector("[data-stock]").checked })),
     };
     try {
       const result = await api(isNew ? "/api/publications" : `/api/publications/${pub.id}`, { method: isNew ? "POST" : "PUT", body, button: event.submitter });

@@ -39,9 +39,11 @@ const line = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().sli
 
 /**
  * Lo que llega del editor, listo para guardar sobre `current`. Lo que no viene se deja igual. Las fotos solo pueden
- * ser del material de la nota (`photoIds`). Devuelve { article } o { error }.
+ * ser de la publicación (`files`: las de la biblioteca que se pidieron, con su crédito); el crédito y la marca de
+ * "Imagen ilustrativa" los pone el servidor. Devuelve { article } o { error }.
  */
-export function cleanArticle(input = {}, current, { sections = [], photoIds = [] } = {}) {
+export function cleanArticle(input = {}, current, { sections = [], files = [] } = {}) {
+  const known = new Map(files.map((file) => [file.id, file]));
   const pick = (key, clean) => (input[key] === undefined ? current[key] : clean(input[key]));
   const format = pick("format", (value) => (FORMATS[value] ? value : null));
   if (!format) return { error: "Ese formato no existe." };
@@ -53,9 +55,13 @@ export function cleanArticle(input = {}, current, { sections = [], photoIds = []
     input.photos === undefined
       ? current.photos
       : (Array.isArray(input.photos) ? input.photos : [])
-          .filter((photo, index, list) => photoIds.includes(photo?.fileId) && list.findIndex((item) => item?.fileId === photo.fileId) === index)
+          .filter((photo, index, list) => known.has(photo?.fileId) && list.findIndex((item) => item?.fileId === photo.fileId) === index)
           .slice(0, 20)
-          .map((photo) => ({ fileId: photo.fileId, caption: line(photo.caption, 300) }));
+          .map((photo, index) => {
+            const file = known.get(photo.fileId);
+            const after = Number.parseInt(photo.after, 10);
+            return { fileId: photo.fileId, caption: line(photo.caption, 300), after: index > 0 && after > 0 ? Math.min(after, 200) : null, credit: file.credit || "", creditUrl: file.creditUrl || "", illustrative: Boolean(file.illustrative) };
+          });
   const toConfirm =
     input.toConfirm === undefined
       ? current.toConfirm

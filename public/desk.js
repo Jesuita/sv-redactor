@@ -4,6 +4,7 @@
  */
 
 import { articleHtml as previewHtml } from "./article-view.js";
+import { photosCardHtml, wirePhotos } from "./photo-editor.js";
 
 let h; // { api, esc, go, show }
 export const setHelpers = (helpers) => (h = helpers);
@@ -194,7 +195,7 @@ function wireMaterialForm(main, pub) {
         method: "POST",
         body: { format: form.mformat.value, request: form.mrequest.value, search: form.msearch.checked },
       });
-      h.go(`/p/${pub.id}/nota/${article.id}`);
+      h.go(`/p/${pub.id}/nota/${article.id}?fotos=auto`);
     } catch (error) {
       h.show(msg, error.message);
       main.querySelector("#writing").hidden = true;
@@ -249,7 +250,7 @@ export async function renderMaterial(main, pub, id) {
     main.querySelector("#writing").hidden = false;
     try {
       const { article } = await h.api(`/api/publications/${pub.id}/materials/${id}/write`, { method: "POST", body: { format: form.mformat.value, request: form.mrequest.value, search: form.msearch.checked }, button: event.submitter });
-      h.go(`/p/${pub.id}/nota/${article.id}`);
+      h.go(`/p/${pub.id}/nota/${article.id}?fotos=auto`);
     } catch (error) {
       main.querySelector("#writing").hidden = true;
       h.show(msg, error.message);
@@ -289,8 +290,8 @@ export async function renderArticle(main, pub, id) {
   const [data, desk] = await Promise.all([h.api(`/api/publications/${pub.id}/articles/${id}`), h.api(`/api/publications/${pub.id}/desk`)]);
   const { article, material, canEdit, statuses, publicUrl } = data;
   const dis = canEdit ? "" : "disabled";
-  const photos = (material?.files || []).filter((file) => file.mime.startsWith("image/"));
-  const chosen = new Map(article.photos.map((photo, index) => [photo.fileId, { ...photo, index }]));
+  const materialPhotos = (material?.files || []).filter((file) => file.mime.startsWith("image/"));
+  const section = pub.sections.find((item) => item.name === article.section);
   const sectionOptions = pub.sections.map((section) => `<option${section.name === article.section ? " selected" : ""}>${h.esc(section.name)}</option>`).join("");
   const formatOptions = Object.entries(desk.formats).map(([key, item]) => `<option value="${key}"${key === article.format ? " selected" : ""}>${h.esc(item.label)}</option>`).join("");
   const quickLabels = { corta: "Más corta", titulos: "Otros títulos", neutral: "Más neutral", breve: "Convertir en breve" };
@@ -333,20 +334,7 @@ export async function renderArticle(main, pub, id) {
             </div>`
           : ""
       }
-      ${
-        photos.length
-          ? `<div class="card"><h2>Fotos</h2><p class="muted small">Tildá las que van. La primera tildada es la portada.</p><div class="photo-grid">${photos
-              .map((file) => {
-                const pick = chosen.get(file.id);
-                return `<div class="photo${pick ? " on" : ""}" data-file="${file.id}">
-                  <img src="${fileUrl(file.id)}" alt="" loading="lazy">
-                  <label class="check"><input type="checkbox" data-use ${pick ? "checked" : ""} ${dis}> Usar${pick?.index === 0 ? ' <span class="badge">Portada</span>' : ""}</label>
-                  <input data-caption placeholder="Epígrafe" maxlength="300" value="${h.esc(pick?.caption || "")}" ${dis}>
-                </div>`;
-              })
-              .join("")}</div></div>`
-          : ""
-      }
+      ${photosCardHtml(h, { article, materialPhotos, canEdit, desk, section })}
       ${
         article.sources.length
           ? `<div class="card"><h2>Fuentes de la web</h2><ul>${article.sources.map((source) => `<li><a href="${h.esc(source.url)}" target="_blank" rel="noopener noreferrer">${h.esc(source.title || source.url)}</a></li>`).join("")}</ul></div>`
@@ -371,10 +359,10 @@ export async function renderArticle(main, pub, id) {
         : ""
     }
     ${material ? `<details class="card"><summary><b>El material original</b></summary>${materialDetails(material)}</details>` : ""}`;
-  wireArticle(main, pub, article);
+  wireArticle(main, pub, article, desk);
 }
 
-function wireArticle(main, pub, article) {
+function wireArticle(main, pub, article, desk) {
   const form = main.querySelector("#article");
   const msg = main.querySelector("#msg");
   const base = `/api/publications/${pub.id}/articles/${article.id}`;
@@ -405,7 +393,6 @@ function wireArticle(main, pub, article) {
     input.value = "";
     dirty = true;
   });
-  main.querySelectorAll(".photo [data-use]").forEach((box) => box.addEventListener("change", () => box.closest(".photo").classList.toggle("on", box.checked)));
 
   const collect = () => ({
     section: form.section.value,
@@ -415,12 +402,36 @@ function wireArticle(main, pub, article) {
     summary: form.summary.value,
     body: form.body.value,
     toConfirm: [...main.querySelectorAll("#checklist li")].map((item) => ({ text: item.querySelector("span").textContent, done: item.querySelector("input").checked })),
-    photos: [...main.querySelectorAll(".photo")].filter((box) => box.querySelector("[data-use]").checked).map((box) => ({ fileId: box.dataset.file, caption: box.querySelector("[data-caption]").value })),
+    photos: photoEditor.collect(),
   });
   const save = async (button) => {
     await h.api(base, { method: "PUT", body: collect(), button });
     dirty = false;
   };
+  const photoEditor = wirePhotos(h, {
+    main,
+    pub,
+    article,
+    prepareFile,
+    msg,
+    onChange: () => (dirty = true),
+    save: () => (dirty && main.querySelector("#save") ? save() : Promise.resolve()),
+    reload: async (message) => {
+      await renderArticle(main, pub, article.id);
+      h.show(main.querySelector("#msg"), message, "ok");
+    },
+  });
+
+  // Recién escrita y sin fotos: la IA busca las ilustrativas sola (si la sección las usa).
+  const url = new URL(location.href);
+  if (url.searchParams.get("fotos") === "auto") {
+    history.replaceState(null, "", url.pathname);
+    const button = main.querySelector("#illustrate");
+    if (button && !article.photos.length) {
+      h.show(msg, "La nota no trae fotos: la IA está buscando fotos ilustrativas…", "ok");
+      button.click();
+    }
+  }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

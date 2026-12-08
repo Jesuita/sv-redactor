@@ -15,16 +15,31 @@ export function longDate(value) {
   return new Date(value).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Argentina/Buenos_Aires" });
 }
 
-const figure = (photo, photoUrl, className = "") =>
-  `<figure class="rx-figure ${className}"><img src="${escapeHtml(photoUrl(photo.fileId))}" alt="${escapeHtml(photo.caption || "")}" loading="lazy">${photo.caption ? `<figcaption>${escapeHtml(photo.caption)}</figcaption>` : ""}</figure>`;
+/** El crédito de la foto: "Imagen ilustrativa · Foto: Ana en Pixabay" (con link solo si es https). */
+export function creditHtml(photo) {
+  const credit = photo.credit
+    ? /^https:\/\//.test(photo.creditUrl || "")
+      ? `Foto: <a href="${escapeHtml(photo.creditUrl)}" target="_blank" rel="nofollow noopener">${escapeHtml(photo.credit)}</a>`
+      : `Foto: ${escapeHtml(photo.credit)}`
+    : "";
+  const parts = [photo.illustrative ? "Imagen ilustrativa" : "", credit].filter(Boolean);
+  return parts.length ? `<span class="rx-credit">${parts.join(" · ")}</span>` : "";
+}
+
+const figure = (photo, photoUrl, className = "") => {
+  const caption = [photo.caption ? escapeHtml(photo.caption) : "", creditHtml(photo)].filter(Boolean).join(" ");
+  return `<figure class="rx-figure ${className}"><img src="${escapeHtml(photoUrl(photo.fileId))}" alt="${escapeHtml(photo.caption || "")}" loading="lazy">${caption ? `<figcaption>${caption}</figcaption>` : ""}</figure>`;
+};
 
 /**
  * El cuerpo: párrafos separados por una línea en blanco, "## " para subtítulos, **negrita**. Las fotos que no son la
- * portada van repartidas entre los párrafos (después del 2.º, del 4.º…).
+ * portada van después del párrafo que dice su `after` (1 = el primero); las que no lo dicen, repartidas (después del
+ * 2.º párrafo, del 4.º…, donde no haya otra). Si el cuerpo quedó más corto, las que sobran van al final.
  */
 export function bodyHtml(body, { photos = [], photoUrl = () => "" } = {}) {
   const blocks = String(body || "").split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
-  const extra = [...photos];
+  const placed = photos.filter((photo) => Number(photo.after) > 0);
+  const loose = photos.filter((photo) => !(Number(photo.after) > 0));
   let paragraphs = 0;
   const out = [];
   for (const block of blocks) {
@@ -34,9 +49,11 @@ export function bodyHtml(body, { photos = [], photoUrl = () => "" } = {}) {
     }
     out.push(`<p>${inline(block).replace(/\n/g, "<br>")}</p>`);
     paragraphs += 1;
-    if (paragraphs % 2 === 0 && extra.length) out.push(figure(extra.shift(), photoUrl));
+    const here = placed.filter((photo) => Number(photo.after) === paragraphs);
+    if (here.length) out.push(...here.map((photo) => figure(photo, photoUrl)));
+    else if (paragraphs % 2 === 0 && loose.length) out.push(figure(loose.shift(), photoUrl));
   }
-  out.push(...extra.map((photo) => figure(photo, photoUrl)));
+  out.push(...placed.filter((photo) => Number(photo.after) > paragraphs).map((photo) => figure(photo, photoUrl)), ...loose.map((photo) => figure(photo, photoUrl)));
   return out.join("\n");
 }
 

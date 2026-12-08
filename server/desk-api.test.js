@@ -81,7 +81,7 @@ test("desk: material, writing, review, publishing and permissions", { skip: !URL
   assert.equal(article.author, "redactora");
   assert.match(article.title, /Corte de luz el martes en barrio Sur/);
   assert.equal(article.section, "Locales");
-  assert.deepEqual(article.photos, [{ fileId, caption: "La foto que llegó con el material (prueba)." }]);
+  assert.deepEqual(article.photos, [{ fileId, caption: "La foto que llegó con el material (prueba).", after: null }]);
   assert.equal(article.toConfirm.length, 2);
   assert.equal((await carla("GET", `${P}/desk`)).data.materials.length, 0, "el material usado sale de la bandeja");
 
