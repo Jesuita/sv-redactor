@@ -113,7 +113,7 @@ route("GET", "/api/health", async () => {
   try {
     await db.ensureSchema();
     await db.query("select 1");
-    return { ok: true, database: "ok", ai: Boolean(aiConfig()) };
+    return { ok: true, database: "ok", ai: Boolean(aiConfig()), photos: photoBank()?.name || null };
   } catch (error) {
     // Los errores de código (no de conexión) no llevan datos de la base: su mensaje dice qué faltó.
     const where = (String(error.stack).split("\n")[1] || "").replace(/.*[\\/]/, "").trim();
