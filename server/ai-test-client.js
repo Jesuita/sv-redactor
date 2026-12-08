@@ -28,6 +28,28 @@ export function createTestClient() {
         ],
       });
     }
+    // Posteos para redes (server/social.js): con el título de la nota.
+    if (tools[0]?.name === "textos_para_redes") {
+      const title = (texts.match(/Título: (.+)/) || [])[1] || "La nota";
+      return reply("textos_para_redes", {
+        titular: title.slice(0, 70),
+        bajada: "Lo que hay que saber (prueba)",
+        instagram: `${title}.
+
+Texto para Instagram (prueba).
+
+Nota completa en el sitio.
+
+#prueba #zona`,
+        facebook: `${title}. Texto para Facebook (prueba).
+
+{link}`,
+        x: `${title} (prueba) {link}`,
+        whatsapp: `*${title}*
+Texto para WhatsApp (prueba).
+{link}`,
+      });
+    }
     if (tools[0]?.name === "elegir_entre_fotos") {
       const places = [...texts.matchAll(/Lugar "([^"]+)"/g)].map((match) => match[1]);
       return reply("elegir_entre_fotos", { elecciones: places.map((lugar, index) => ({ lugar, numero: index + 2, epigrafe: `Lo que se ve en la foto elegida para ${lugar} (prueba).` })) });

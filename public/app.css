@@ -266,3 +266,13 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .stats th { text-align: left; font-size: .78rem; color: var(--muted); font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
 .stats td { padding: .5rem; border-bottom: 1px solid var(--line); }
 .stats td:not(:first-child), .stats th:not(:first-child) { text-align: right; white-space: nowrap; }
+
+/* Para redes (etapa 6) */
+.social-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1.4rem; margin-top: .8rem; }
+.social-image canvas { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #f1eee8; display: block; margin-bottom: .8rem; }
+.social-tabs { display: flex; gap: .3rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.social-tabs button { font: inherit; font-size: .875rem; font-weight: 600; padding: .35rem .8rem; border-radius: 999px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.social-tabs button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.social-text { width: 100%; font: inherit; font-size: .95rem; line-height: 1.5; }
+.social-grid .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+@media (max-width: 760px) { .social-grid { grid-template-columns: 1fr; } }

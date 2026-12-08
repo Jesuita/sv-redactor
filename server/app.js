@@ -28,6 +28,7 @@ import { imagesReady, shareImage } from "./share-image.js";
 import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
 import { TOPIC_KINDS, proposeTopics, topicMaterialText } from "./topics.js";
 import { MAX_COMMENTS_PER_10_MIN, REACTIONS, cleanComment, visitorHash } from "./opinions.js";
+import { SOCIAL_CHANNELS, cleanSocial, writeSocial } from "./social.js";
 import { isSecure, publicOrigin } from "./origin.js";
 export { publicOrigin };
 
@@ -400,7 +401,7 @@ route("GET", `${P}/desk`, async ({ req, params }) => {
   const { role } = await deskContext(req, params[0]);
   const [materials, articles, usage] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0])]);
   const topics = await db.listTopics(params[0]);
-  return { role, materials, articles, topics, topicKinds: TOPIC_KINDS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+  return { role, materials, articles, topics, topicKinds: TOPIC_KINDS, socialChannels: SOCIAL_CHANNELS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
 });
 
 // ---------- Temas y agenda (etapa 5) ----------
@@ -548,6 +549,26 @@ route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
   const result = await runAi(params[0], (config) => reviseArticle({ ...config, publication, article: current, material, files, instruction }));
   const ai = { ...(current.ai || {}), revisions: (current.ai?.revisions || 0) + 1, costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
   return { article: await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai }) };
+});
+
+/** Posteos para redes: la IA escribe los textos y el titular de la imagen (etapa 6). */
+route("POST", `${P}/articles/${ID}/social`, async ({ req, params }) => {
+  await deskContext(req, params[0]);
+  const article = await articleOr404(params[0], params[1]);
+  if (article.status === "discarded") fail(409, "La nota está descartada.");
+  const publication = await db.findPublication(params[0]);
+  const result = await runAi(params[0], (config) => writeSocial({ ...config, publication, article }));
+  const social = { ...result.social, at: new Date().toISOString() };
+  return { article: await db.setArticleSocial(params[0], article.id, social, { costUsd: result.costUsd }), channels: SOCIAL_CHANNELS };
+});
+
+/** Los textos para redes, cambiados a mano. */
+route("PUT", `${P}/articles/${ID}/social`, async ({ req, params, body }) => {
+  const { role } = await deskContext(req, params[0]);
+  const article = await articleOr404(params[0], params[1]);
+  if (!canEdit(role, article.status) && article.status !== "published") fail(403, "Tu rol no permite cambiar esta nota.");
+  const social = { ...cleanSocial(body), at: article.social?.at || new Date().toISOString(), edited: true };
+  return { article: await db.setArticleSocial(params[0], article.id, social) };
 });
 
 /** El archivo de la redacción: notas con buscador y filtros (estado, sección, autor, fechas). */

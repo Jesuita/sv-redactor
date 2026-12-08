@@ -5,6 +5,7 @@
 
 import { articleHtml as previewHtml } from "./article-view.js";
 import { photosCardHtml, wirePhotos } from "./photo-editor.js";
+import { socialCardHtml, wireSocial } from "./social-editor.js";
 
 let h; // { api, esc, go, show }
 export const setHelpers = (helpers) => (h = helpers);
@@ -447,8 +448,20 @@ export async function renderArticle(main, pub, id) {
           </form>`
         : ""
     }
+    ${article.status === "discarded" ? "" : socialCardHtml(h, { article, desk, publicUrl })}
     ${material ? `<details class="card"><summary><b>El material original</b></summary>${materialDetails(material)}</details>` : ""}`;
   wireArticle(main, pub, article, desk, extras);
+  wireSocial(h, {
+    main,
+    pub,
+    article,
+    publicUrl,
+    reload: async (message) => {
+      await renderArticle(main, pub, article.id);
+      h.show(main.querySelector("#socialmsg"), message, "ok");
+      main.querySelector("#social").scrollIntoView({ block: "start" });
+    },
+  });
 }
 
 function wireArticle(main, pub, article, desk, extras = null) {

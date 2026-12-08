@@ -287,10 +287,27 @@ try {
   await page.waitForSelector("text=la nota quedó guardada");
   const publicUrl = await page.getAttribute(".public-link a", "href");
   check(/^\/s\/[a-z0-9-]+\/[0-9a-f-]{36}-corte-de-luz/.test(publicUrl || ""), "la nota publicada dice dónde verla");
+
+  // Para redes (etapa 6): textos para cada red con el link de la nota, e imagen cuadrada o vertical.
+  await page.click("#socialmake");
+  await page.waitForSelector("text=los posteos están preparados", { timeout: 30000 });
+  check((await page.$eval("#socialcanvas", (canvas) => [canvas.width, canvas.height].join("x"))) === "1080x1080", "la imagen para redes, cuadrada");
+  await page.selectOption("#socialformat", "story");
+  check((await page.$eval("#socialcanvas", (canvas) => canvas.height)) === 1920, "y vertical, para historias");
+  await page.click("[data-channel=facebook]");
+  await page.click("#socialcopy");
+  const facebookText = await page.evaluate(() => navigator.clipboard.readText());
+  check(facebookText.includes(`${BASE}${publicUrl}?utm_source=facebook&utm_medium=social`), "copiar el texto de Facebook trae el link a la nota");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#socialdownload")]);
+  check(/-story\.jpg$/.test(download.suggestedFilename()), "descargar la imagen");
+  await page.fill("[data-text=facebook]", "Texto propio {link}");
+  await page.click("#socialsave");
+  await page.waitForSelector("text=los textos quedaron guardados");
+  await shot(page, "07c-para-redes");
   await page.click(".tabs >> text=Redacción");
   await page.waitForSelector(".list-card:has-text('Publicadas') .items li");
   check((await page.textContent(".list-card:has-text('Publicadas')")).includes("publicó Súper"), "la lista dice quién publicó");
-  check((await page.textContent(".usage")).includes("2 pedidos"), "cada pedido a la IA se cuenta");
+  check((await page.textContent(".usage")).includes("3 pedidos"), "cada pedido a la IA se cuenta (escribir, otros títulos, posteos)");
   await shot(page, "08-redaccion");
 
   // El archivo: buscador y filtros.

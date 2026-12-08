@@ -116,6 +116,7 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 
 - Pasar las piezas de Brykko: boletín cada dos semanas, opiniones y posteos para redes, por publicación.
 - Hecho, opiniones (2026-12-08): al pie de cada nota publicada, "¿Te sirvió esta nota?" (sí o no, se puede cambiar), ♥ (va y viene) y comentarios con nombre. Los comentarios salen recién cuando un editor los publica, en la pestaña nueva "Lectores" (para editores y administradores), que también muestra ♥ y "¿Te sirvió?" de cada nota de los últimos 60 días; el editor de la nota muestra lo mismo en una línea. Al lector no se lo guarda: solo un código hecho con su IP, su navegador y un secreto propio del servidor (tabla `settings`). Freno: 3 comentarios cada 10 minutos por lector y una trampa para robots. La API para los sitios trae las opiniones con la nota y acepta ♥, votos y comentarios con la clave (la web manda `X-Reader-Id` por lector).
+- Hecho, posteos para redes (2026-12-08): en el editor de cada nota, "Para redes": la IA escribe, solo con lo que dice la nota, el texto para Instagram, Facebook, X y WhatsApp y un titular con bajada para la imagen. La imagen se dibuja en el navegador, cuadrada (1080 × 1080) o vertical para historias (1080 × 1920), con la portada, la sección en su color, el titular y el nombre de la publicación; se descarga o, en el celular, se comparte directo con el texto. "Copiar el texto" pone el link a la nota con su etiqueta (`utm_source` de cada red). Los textos se pueden cambiar y guardar; prepararlos no cambia la fecha de edición de la nota y su costo se suma a la nota.
 
 ### 7. Brykko se muda a RedactIA
 
@@ -139,4 +140,4 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 - 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (48 pruebas de unidad y API, y la de navegador).
 - 2026-12-08: clave de Pixabay propia de RedactIA cargada en Vercel (`/api/health` dice qué banco de fotos hay). Etapa 3b, la nota como diario y la API para los sitios (57 pruebas y la de navegador).
 - 2026-12-08: etapa 5 (temas y agenda de la zona) y "Es un texto nuestro" de la etapa 2 (61 pruebas y la de navegador).
-- 2026-12-08: etapa 6, opiniones de los lectores (65 pruebas y la de navegador).
+- 2026-12-08: etapa 6, opiniones de los lectores (65 pruebas y la de navegador) y posteos para redes (69 pruebas).

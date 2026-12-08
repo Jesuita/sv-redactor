@@ -234,6 +234,7 @@ async function createDeskTables(db) {
   await db.query("alter table topics add column if not exists batch_at timestamptz not null default now(), add column if not exists rank integer not null default 0");
   // Etapa 6: un secreto propio del servidor (firmas de links), y las opiniones de los lectores.
   await db.query("create table if not exists settings (key text primary key, value text not null, updated_at timestamptz not null default now())");
+  await db.query("alter table articles add column if not exists social jsonb");
   await db.query(`
     create table if not exists reactions (
       article_id uuid not null references articles(id) on delete cascade,
@@ -603,7 +604,7 @@ export async function findFile(fileId) {
 // ---------- Notas ----------
 
 const ARTICLE_COLUMNS = `a.id::text, a.publication_id::text, a.material_id::text, a.status, a.format, a.section, a.kicker, a.title, a.title_options,
-  a.summary, a.body, a.highlight, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at, a.edited_at,
+  a.summary, a.body, a.highlight, a.social, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at, a.edited_at,
   coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer`;
 
 const ARTICLE_JOINS = "from articles a left join users au on au.id = a.author_id left join users re on re.id = a.reviewer_id";
@@ -622,6 +623,7 @@ const toArticle = (row) =>
     summary: row.summary,
     body: row.body,
     highlight: row.highlight || "",
+    social: row.social || null,
     photos: row.photos || [],
     toConfirm: row.to_confirm || [],
     sources: row.sources || [],
@@ -1090,4 +1092,17 @@ export async function opinionStats(publicationId, { days = 60 } = {}) {
     [publicationId, days]
   );
   return rows.map((row) => ({ id: row.id, title: row.title, section: row.section, publishedAt: row.published_at, likes: row.likes, useful: { yes: row.yes, no: row.no }, comments: row.comments }));
+}
+
+// ---------- Posteos para redes (etapa 6) ----------
+
+/** Guarda los textos para redes de una nota (sin tocar su fecha de edición) y suma lo que costó la IA. */
+export async function setArticleSocial(publicationId, id, social, { costUsd = 0 } = {}) {
+  await query(
+    `update articles set social = $3::jsonb,
+       ai = case when $4::numeric > 0 then jsonb_set(coalesce(ai, '{}'::jsonb), '{costUsd}', to_jsonb(round((coalesce((ai->>'costUsd')::numeric, 0) + $4::numeric), 4))) else ai end
+     where publication_id = $1 and id = $2`,
+    [publicationId, id, JSON.stringify(social), costUsd]
+  );
+  return findArticle(publicationId, id);
 }
