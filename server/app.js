@@ -108,7 +108,7 @@ const ID = "([0-9a-f-]{36})";
  */
 route("GET", "/api/health", async () => {
   try {
-    if (url.pathname !== "/api/health") await db.ensureSchema();
+    await db.ensureSchema();
     await db.query("select 1");
     return { ok: true, database: "ok", ai: Boolean(aiConfig()) };
   } catch (error) {

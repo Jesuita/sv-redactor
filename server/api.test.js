@@ -42,6 +42,9 @@ test("API: login, publications, team and invitations", { skip: !URL_OK && "DATAB
   };
 
   const anon = client();
+  const health = await anon("GET", "/api/health");
+  assert.equal(health.data.ok, true);
+  assert.equal(health.data.database, "ok");
   assert.equal((await anon("GET", "/api/me")).data.user, null);
   assert.equal((await anon("POST", "/api/publications", { name: "X" })).status, 401);
   assert.equal((await anon("POST", "/api/login", { email: "super@redactia.test", password: "mala" })).status, 401);
