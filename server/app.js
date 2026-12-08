@@ -3,6 +3,7 @@
  * `handleRequest(req, res)` sirve igual en local (server/dev.js) y en Vercel (api/index.js).
  */
 import * as db from "./db.js";
+import { timingSafeEqual } from "node:crypto";
 import {
   INVITATION_DAYS,
   SESSION_COOKIE,
@@ -147,6 +148,64 @@ route("POST", "/api/login", async ({ req, res, body }) => {
   return { ok: true };
 });
 
+// ---------- El primer usuario y "Mi cuenta" ----------
+
+/**
+ * Crear el primer usuario (superadmin) desde la página, sin consola. Solo funciona mientras no hay ningún usuario y con
+ * el código SETUP_CODE que el dueño carga en Vercel: así nadie que llegue antes a la dirección se queda con el sistema.
+ */
+route("GET", "/api/setup", async () => ({ needed: (await db.countUsers()) === 0, enabled: Boolean(process.env.SETUP_CODE) }));
+
+const sameText = (a, b) => {
+  const left = Buffer.from(String(a || ""));
+  const right = Buffer.from(String(b || ""));
+  return left.length === right.length && timingSafeEqual(left, right);
+};
+
+route("POST", "/api/setup", async ({ req, res, body }) => {
+  if ((await db.countUsers()) > 0) fail(409, "RedactIA ya tiene usuarios. Entrá con tu cuenta.");
+  if (!process.env.SETUP_CODE) fail(503, "Falta cargar SETUP_CODE en el servidor.");
+  if (limiter.blocked("setup")) fail(429, "Demasiados intentos. Probá de nuevo en 15 minutos.");
+  if (!sameText(String(body.code || "").trim(), process.env.SETUP_CODE.trim())) {
+    limiter.fail("setup");
+    // 403 y no 401: el panel toma un 401 como "la sesión terminó".
+    fail(403, "El código no coincide con el que cargaste en Vercel (SETUP_CODE).");
+  }
+  const name = cleanName(body.name);
+  const email = cleanEmail(body.email);
+  if (!name) fail(400, "Escribí tu nombre.");
+  if (!email) fail(400, "Escribí un email válido.");
+  const problem = passwordProblem(body.password, [name, email]);
+  if (problem) fail(400, problem);
+  const user = await db.createUser({ email, name, passwordHash: await hashPassword(body.password), isSuperadmin: true });
+  await startSession(res, req, user);
+  return { ok: true };
+});
+
+route("PUT", "/api/me", async ({ req, body }) => {
+  const user = await requireUser(req);
+  const name = cleanName(body.name);
+  if (!name) fail(400, "Escribí tu nombre.");
+  await db.setUserName(user.id, name);
+  return { ok: true };
+});
+
+route("POST", "/api/me/password", async ({ req, body }) => {
+  const user = await requireUser(req);
+  if (limiter.blocked(`pw:${user.id}`)) fail(429, "Demasiados intentos. Probá de nuevo en 15 minutos.");
+  if (!(await verifyPassword(body.current, user.passwordHash))) {
+    limiter.fail(`pw:${user.id}`);
+    fail(403, "La contraseña actual no coincide.");
+  }
+  const problem = passwordProblem(body.password, [user.name, user.email]);
+  if (problem) fail(400, problem);
+  if (body.password === body.current) fail(400, "La contraseña nueva tiene que ser distinta de la actual.");
+  await db.setUserPassword(user.id, await hashPassword(body.password));
+  // Las demás sesiones (otra compu, un celular perdido) se cierran; esta sigue.
+  await db.deleteOtherSessions(user.id, hashToken(readCookie(req.headers.cookie, SESSION_COOKIE)));
+  return { ok: true };
+});
+
 route("POST", "/api/logout", async ({ req, res }) => {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE);
   if (token) await db.deleteSession(hashToken(token));
@@ -257,7 +316,7 @@ route("POST", "/api/invitations/([A-Za-z0-9_-]{20,100})/accept", async ({ req, r
   } else {
     const name = cleanName(body.name);
     if (!name) fail(400, "Escribí tu nombre.");
-    const problem = passwordProblem(body.password);
+    const problem = passwordProblem(body.password, [name, invitation.email]);
     if (problem) fail(400, problem);
     user = await db.createUser({ email: invitation.email, name, passwordHash: await hashPassword(body.password) });
   }

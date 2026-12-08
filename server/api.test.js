@@ -79,7 +79,7 @@ test("API: login, publications, team and invitations", { skip: !URL_OK && "DATAB
   assert.equal(info.data.publication, "El Diario de Prueba");
   assert.equal(info.data.hasAccount, false);
   assert.equal((await ana("POST", `/api/invitations/${token}/accept`, { name: "Ana", password: "corta" })).status, 400);
-  assert.equal((await ana("POST", `/api/invitations/${token}/accept`, { name: "Ana", password: "clave-ana-1234" })).status, 200);
+  assert.equal((await ana("POST", `/api/invitations/${token}/accept`, { name: "Ana", password: "nube-faro-queso-ana" })).status, 200);
   assert.equal((await ana("GET", `/api/invitations/${token}`)).status, 404, "una invitación sirve una sola vez");
   const anaMe = await ana("GET", "/api/me");
   assert.equal(anaMe.data.publications[0].role, "admin");
@@ -87,7 +87,7 @@ test("API: login, publications, team and invitations", { skip: !URL_OK && "DATAB
   // Ana invita a un redactor.
   const inviteBeto = await ana("POST", `/api/publications/${pub.id}/invitations`, { email: "beto@redactia.test", role: "redactor" });
   const beto = client();
-  await beto("POST", `/api/invitations/${new URL(inviteBeto.data.link).searchParams.get("token")}/accept`, { name: "Beto", password: "clave-beto-1234" });
+  await beto("POST", `/api/invitations/${new URL(inviteBeto.data.link).searchParams.get("token")}/accept`, { name: "Beto", password: "rio-verde-piano-tren" });
   assert.equal((await beto("GET", `/api/publications/${pub.id}`)).data.role, "redactor");
   assert.equal((await beto("GET", `/api/publications/${pub.id}/team`)).status, 403, "un redactor no ve el equipo");
   assert.equal((await beto("PUT", `/api/publications/${pub.id}`, { voice: "Otra" })).status, 403, "un redactor no configura");
@@ -110,7 +110,7 @@ test("API: login, publications, team and invitations", { skip: !URL_OK && "DATAB
   const againToken = new URL(again.data.link).searchParams.get("token");
   assert.equal((await anon("GET", `/api/invitations/${againToken}`)).data.hasAccount, true);
   assert.equal((await anon("POST", `/api/invitations/${againToken}/accept`, { password: "mala" })).status, 401);
-  assert.equal((await anon("POST", `/api/invitations/${againToken}/accept`, { password: "clave-beto-1234" })).status, 200);
+  assert.equal((await anon("POST", `/api/invitations/${againToken}/accept`, { password: "rio-verde-piano-tren" })).status, 200);
 
   // Pedidos que no son JSON se rechazan; salir cierra la sesión.
   const raw = await fetch(`${base}/api/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "email=a" });

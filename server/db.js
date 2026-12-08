@@ -272,6 +272,20 @@ export async function setSuperadmin(id, on) {
   await query("update users set is_superadmin = $2 where id = $1", [id, Boolean(on)]);
 }
 
+export async function countUsers() {
+  const { rows } = await query("select count(*)::int as n from users");
+  return rows[0].n;
+}
+
+export async function setUserName(id, name) {
+  await query("update users set name = $2 where id = $1", [id, name]);
+}
+
+/** Cierra las demás sesiones de la persona (al cambiar la contraseña), menos la de ahora. */
+export async function deleteOtherSessions(userId, keepHash) {
+  await query("delete from sessions where user_id = $1 and token_hash <> $2", [userId, keepHash]);
+}
+
 export async function touchLogin(id) {
   await query("update users set last_login_at = now() where id = $1", [id]);
 }

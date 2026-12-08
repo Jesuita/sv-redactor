@@ -9,16 +9,20 @@ const scrypt = promisify(scryptCallback);
 const KEY_LENGTH = 64;
 const COST = { N: 16384, r: 8, p: 1 };
 
-export const MIN_PASSWORD = 10;
+import { MIN_LENGTH, passwordStrength } from "../public/password.js";
+
+export const MIN_PASSWORD = MIN_LENGTH;
 export const SESSION_COOKIE = "rx_session";
 export const SESSION_DAYS = 30;
 export const INVITATION_DAYS = 7;
 
-export function passwordProblem(password) {
+/** "" si la contraseña sirve; si no, qué le falta. `inputs`: nombre y email de la persona (no deben estar adentro). */
+export function passwordProblem(password, inputs = []) {
   const value = String(password || "");
   if (value.length < MIN_PASSWORD) return `La contraseña necesita al menos ${MIN_PASSWORD} caracteres.`;
   if (value.length > 200) return "La contraseña es demasiado larga.";
-  return "";
+  const strength = passwordStrength(value, inputs);
+  return strength.ok ? "" : `La contraseña es ${strength.label.toLowerCase()}: ${strength.problems[0] || "hacela más larga."}`;
 }
 
 export async function hashPassword(password) {

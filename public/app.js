@@ -7,6 +7,7 @@
  */
 
 import { renderArticle, renderDesk, renderMaterial, setHelpers } from "./desk.js";
+import { passwordFieldHtml, wirePasswordField } from "./password-field.js";
 
 const app = document.getElementById("app");
 const state = { me: null };
@@ -69,8 +70,9 @@ async function render() {
   try {
     if (url.pathname === "/aceptar") return renderAccept(url.searchParams.get("token") || "");
     if (!state.me) await loadMe();
-    if (!state.me) return renderLogin();
+    if (!state.me) return await renderLogin();
     if (url.pathname === "/nueva" && state.me.user.isSuperadmin) return await renderShell(null, "nueva");
+    if (url.pathname === "/cuenta") return await renderShell(null, "cuenta");
     const match = url.pathname.match(/^\/p\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f-]{36}))?)?\/?$/);
     const pubs = state.me.publications;
     const pub = match ? pubs.find((item) => item.id === match[1]) : null;
@@ -89,7 +91,10 @@ async function render() {
 
 // ---------- Entrar ----------
 
-function renderLogin() {
+async function renderLogin() {
+  // Sin ningún usuario todavía: la pantalla para crear el primero.
+  const setup = await api("/api/setup").catch(() => ({ needed: false }));
+  if (setup.needed) return renderSetup(setup);
   document.title = "Entrar · RedactIA";
   app.innerHTML = `
     <div class="auth"><form class="auth-card" id="login">
@@ -107,6 +112,46 @@ function renderLogin() {
     event.preventDefault();
     try {
       await api("/api/login", { method: "POST", body: { email: form.email.value, password: form.password.value }, button: form.querySelector("button") });
+      await loadMe();
+      go("/", { replace: true });
+    } catch (error) {
+      show(document.getElementById("msg"), error.message);
+    }
+  });
+}
+
+// ---------- El primer usuario ----------
+
+function renderSetup(setup) {
+  document.title = "Primer usuario · RedactIA";
+  if (!setup.enabled) {
+    app.innerHTML = `<div class="auth"><div class="auth-card">
+      <span class="brand">Redact<b>IA</b></span>
+      <p class="lead">Todavía no hay ningún usuario.</p>
+      <p>Para crear el primero, cargá en Vercel la variable <b>SETUP_CODE</b> con una frase que solo vos sepas, hacé Redeploy y volvé a esta página.</p>
+      <p class="muted small">El código evita que alguien que llegue antes a esta dirección se quede con el sistema. Después de crear tu usuario, esta pantalla no aparece más.</p>
+    </div></div>`;
+    return;
+  }
+  app.innerHTML = `
+    <div class="auth"><form class="auth-card" id="setup">
+      <span class="brand">Redact<b>IA</b></span>
+      <p class="lead">Creá el primer usuario. Va a ser el superadmin: crea las publicaciones e invita a la gente.</p>
+      <div id="msg" class="notice"></div>
+      <div class="field"><label for="code">Código de instalación<span class="hint">El SETUP_CODE que cargaste en Vercel.</span></label><input id="code" autocomplete="off" required></div>
+      <div class="field"><label for="name">Tu nombre</label><input id="name" autocomplete="name" required maxlength="80"></div>
+      <div class="field"><label for="email">Tu email</label><input id="email" type="email" autocomplete="username" required></div>
+      ${passwordFieldHtml()}
+      <button class="primary wide" type="submit">Crear mi usuario</button>
+    </form></div>`;
+  const form = document.getElementById("setup");
+  form.code.focus();
+  const password = wirePasswordField(form, { inputs: () => [form.name.value, form.email.value] });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!password.isOk()) return show(document.getElementById("msg"), "La contraseña todavía no alcanza: mirá lo que dice debajo.");
+    try {
+      await api("/api/setup", { method: "POST", body: { code: form.code.value, name: form.name.value, email: form.email.value, password: form.password.value }, button: event.submitter });
       await loadMe();
       go("/", { replace: true });
     } catch (error) {
@@ -137,14 +182,16 @@ async function renderAccept(token) {
           ? `<p class="muted small">Ya tenés una cuenta en RedactIA con este email. Escribí tu contraseña para sumarte.</p>
              <div class="field"><label for="password">Tu contraseña</label><input id="password" type="password" autocomplete="current-password" required></div>`
           : `<div class="field"><label for="name">Tu nombre</label><input id="name" autocomplete="name" required maxlength="80"></div>
-             <div class="field"><label for="password">Elegí una contraseña<span class="hint">Al menos 10 caracteres.</span></label><input id="password" type="password" autocomplete="new-password" minlength="10" required></div>`
+             ${passwordFieldHtml()}`
       }
       <button class="primary wide" type="submit">Sumarme</button>
     </form></div>`;
   const form = document.getElementById("accept");
   (form.name || form.password).focus();
+  const password = invitation.hasAccount ? null : wirePasswordField(form, { inputs: () => [form.name.value, invitation.email] });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (password && !password.isOk()) return show(document.getElementById("msg"), "La contraseña todavía no alcanza: mirá lo que dice debajo.");
     try {
       const result = await api(`/api/invitations/${encodeURIComponent(token)}/accept`, {
         method: "POST",
@@ -176,7 +223,7 @@ function renderShell(pub, tab, sub = null) {
       ${publications.length ? `<select id="pub" aria-label="Publicación">${pub ? "" : "<option>Elegí una publicación</option>"}${options}</select>` : ""}
       ${user.isSuperadmin ? `<a class="button secondary" href="/nueva" data-go>+ Nueva publicación</a>` : ""}
       <span class="spacer"></span>
-      <span class="who">${esc(user.name || user.email)}</span>
+      <a class="who" href="/cuenta" data-go title="Mi cuenta">${esc(user.name || user.email)}</a>
       <button class="secondary" id="logout" type="button">Salir</button>
     </header>
     ${pub ? `<nav class="tabs" aria-label="Secciones">${tabs}</nav>` : ""}
@@ -189,12 +236,66 @@ function renderShell(pub, tab, sub = null) {
   });
   const main = document.getElementById("main");
   if (tab === "nueva") return renderPublicationForm(main, null);
+  if (tab === "cuenta") return renderAccount(main, user);
   if (tab === "vacio") return renderEmpty(main, user);
   if (tab === "configuracion") return renderPublicationForm(main, pub);
   if (tab === "equipo") return renderTeam(main, pub);
   if (tab === "nota") return renderArticle(main, pub, sub);
   if (tab === "material") return renderMaterial(main, pub, sub);
   return renderDesk(main, pub);
+}
+
+// ---------- Mi cuenta ----------
+
+function renderAccount(main, user) {
+  document.title = "Mi cuenta · RedactIA";
+  main.innerHTML = `
+    <h1>Mi cuenta</h1>
+    <p class="muted">${esc(user.email)}</p>
+    <div id="msg" class="notice"></div>
+    <form class="card" id="nameform">
+      <h2>Tu nombre</h2>
+      <p class="muted small">Es el que ve tu equipo en las notas que escribís o publicás.</p>
+      <div class="copy-box"><input id="name" required maxlength="80" value="${esc(user.name)}" aria-label="Tu nombre"><button class="primary" type="submit">Guardar</button></div>
+    </form>
+    <form class="card" id="pwform">
+      <h2>Cambiar la contraseña</h2>
+      <div class="field"><label for="current">Contraseña actual</label><input id="current" type="password" autocomplete="current-password" required></div>
+      ${passwordFieldHtml({ label: "Contraseña nueva" })}
+      <p class="muted small">Al cambiarla se cierra tu sesión en las demás computadoras y celulares.</p>
+      <button class="primary" type="submit">Cambiar la contraseña</button>
+    </form>`;
+  const msg = main.querySelector("#msg");
+  const nameForm = main.querySelector("#nameform");
+  nameForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await api("/api/me", { method: "PUT", body: { name: nameForm.name.value }, button: event.submitter });
+      await loadMe();
+      renderShell(null, "cuenta");
+      show(document.getElementById("msg"), "Listo, tu nombre quedó guardado.", "ok");
+    } catch (error) {
+      show(msg, error.message);
+    }
+  });
+  const pwForm = main.querySelector("#pwform");
+  const password = wirePasswordField(pwForm, { inputs: () => [nameForm.name.value, user.email] });
+  pwForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!password.isOk()) return show(msg, "La contraseña nueva todavía no alcanza: mirá lo que dice debajo.");
+    try {
+      await api("/api/me/password", { method: "POST", body: { current: pwForm.current.value, password: pwForm.password.value }, button: event.submitter });
+      pwForm.reset();
+      pwForm.querySelector(".pw-meter").dataset.score = "";
+      pwForm.querySelector(".pw-label").textContent = "";
+      pwForm.querySelector(".pw-problems").innerHTML = "";
+      pwForm.querySelector(".pw-suggestion").hidden = true;
+      show(msg, "Listo, tu contraseña cambió.", "ok");
+      msg.scrollIntoView({ block: "center" });
+    } catch (error) {
+      show(msg, error.message);
+    }
+  });
 }
 
 function renderEmpty(main, user) {

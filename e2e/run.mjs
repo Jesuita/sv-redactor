@@ -32,15 +32,15 @@ if (!CHROME) {
   process.exit(1);
 }
 
-// Base limpia y un superadmin.
+// Base limpia, sin usuarios: el superadmin se crea desde la página con el código de instalación.
 process.env.DATABASE_SCHEMA = SCHEMA;
 const db = await import("../server/db.js");
-const { hashPassword } = await import("../server/auth.js");
 await db.getPool().query(`drop schema if exists ${SCHEMA} cascade`);
 await db.ensureSchema();
-await db.createUser({ email: "super@redactia.test", name: "Súper", passwordHash: await hashPassword("clave-super-123"), isSuperadmin: true });
+const SETUP_CODE = "codigo de la prueba";
+const SUPER_PASSWORD = "nube faro queso tigre";
 
-const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "" }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (chunk) => String(chunk).includes("RedactIA en") && resolve());
   server.on("exit", (code) => reject(new Error(`El servidor se cerró (${code}).`)));
@@ -65,12 +65,41 @@ try {
   await adminCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
   const page = watch(await adminCtx.newPage(), "super");
   await page.goto(BASE);
+
+  // Primer usuario: código, nombre, email y una contraseña que pase el indicador.
+  await page.waitForSelector("#setup");
+  check(true, "sin usuarios: muestra la pantalla para crear el primero");
+  await page.fill("#code", "otro código");
+  await page.fill("#name", "Súper");
+  await page.fill("#email", "super@redactia.test");
+  await page.fill("#password", "Super2026!!");
+  check((await page.getAttribute(".pw-meter", "data-score")) === "0" && (await page.textContent(".pw-problems")).includes("nombre"), "el indicador marca muy débil una contraseña con el nombre");
+  await page.click("#setup button[type=submit]");
+  await page.waitForSelector(".notice.error");
+  check((await page.textContent(".notice.error")).includes("todavía no alcanza"), "no deja mandar una contraseña débil");
+  await page.fill("#password", SUPER_PASSWORD);
+  check(Number(await page.getAttribute(".pw-meter", "data-score")) >= 3, "una frase larga marca buena o muy buena");
+  check((await page.locator(".notice.error").count()) === 0, "el aviso de contraseña débil se va solo cuando ya alcanza");
+  await shot(page, "00-primer-usuario");
+  await page.click("[data-pw-toggle]");
+  check((await page.getAttribute("#password", "type")) === "text", "Mostrar deja ver la contraseña");
+  await page.click("#setup button[type=submit]");
+  await page.waitForSelector(".notice.error:has-text('código')");
+  check(page.url().endsWith("/") && (await page.locator("#setup").count()) === 1, "código equivocado: avisa y no saca de la pantalla");
+  await page.fill("#code", SETUP_CODE);
+  await page.click("#setup button[type=submit]");
+  await page.waitForSelector("text=Todavía no hay publicaciones");
+  check(true, "con el código correcto crea el superadmin y entra");
+  await page.click("#logout");
+  await page.waitForSelector("#login");
+  check(true, "después del primer usuario, la pantalla de instalación ya no aparece");
+
   await page.fill("#email", "super@redactia.test");
   await page.fill("#password", "equivocada");
   await page.click("button[type=submit]");
   await page.waitForSelector(".notice.error");
   check((await page.textContent(".notice.error")).includes("no coinciden"), "contraseña equivocada: avisa");
-  await page.fill("#password", "clave-super-123");
+  await page.fill("#password", SUPER_PASSWORD);
   await page.click("button[type=submit]");
   await page.waitForSelector("text=Todavía no hay publicaciones");
   check(true, "superadmin sin publicaciones: ve el aviso para crear la primera");
@@ -142,11 +171,16 @@ try {
   await shot(carla, "04-aceptar-celular");
   await carla.fill("#name", "Carla");
   await carla.fill("#password", "corta");
-  await carla.locator("#password").evaluate((input) => input.removeAttribute("minlength"));
   await carla.click("button[type=submit]");
   await carla.waitForSelector(".notice.error");
-  check((await carla.textContent(".notice.error")).includes("10"), "contraseña corta: avisa");
-  await carla.fill("#password", "clave-carla-1234");
+  check((await carla.textContent(".notice.error")).includes("no alcanza") && (await carla.textContent(".pw-problems")).includes("llevás 5"), "contraseña corta: avisa cuántos caracteres faltan");
+  await carla.fill("#password", "carla12345");
+  check((await carla.getAttribute(".pw-meter", "data-score")) === "0", "el indicador marca débil una contraseña con su nombre");
+  await carla.click("[data-pw-suggest]");
+  const carlaPassword = await carla.inputValue("#password");
+  check(/^([a-z]+-){5}\d{2}$/.test(carlaPassword) && (await carla.textContent(".pw-suggestion")).includes(carlaPassword), "Sugerir una contraseña la completa y la muestra para anotarla");
+  check(Number(await carla.getAttribute(".pw-meter", "data-score")) >= 3, "la sugerida es fuerte");
+  await shot(carla, "04b-aceptar-sugerida-celular");
   await carla.click("button[type=submit]");
   await carla.waitForSelector("h1:has-text('Diario del Valle')");
   check((await carla.locator("h2:has-text('Nuevo material')").count()) === 1, "Carla entra a la redacción");
@@ -270,11 +304,38 @@ try {
   await carla.waitForSelector("text=Todavía no estás en ninguna publicación");
   check(true, "Carla ya no ve la publicación");
 
+  // Mi cuenta: cambiar el nombre y la contraseña.
+  await carla.click("a.who");
+  await carla.waitForSelector("h1:has-text('Mi cuenta')");
+  await carla.fill("#nameform #name", "Carla Gómez");
+  await carla.click("#nameform button[type=submit]");
+  await carla.waitForSelector("text=tu nombre quedó guardado");
+  check((await carla.textContent("a.who")) === "Carla Gómez", "cambiar el nombre se ve arriba");
+  await carla.fill("#current", "no-es-esta");
+  await carla.fill("#pwform #password", "rio verde piano tren");
+  await carla.click("#pwform button[type=submit]");
+  await carla.waitForSelector(".notice.error");
+  check((await carla.textContent(".notice.error")).includes("actual no coincide") && (await carla.locator("h1:has-text('Mi cuenta')").count()) === 1, "contraseña actual equivocada: avisa sin sacarla de la sesión");
+  await carla.fill("#current", carlaPassword);
+  await carla.click("#pwform button[type=submit]");
+  await carla.waitForSelector("text=tu contraseña cambió");
+  check((await carla.inputValue("#current")) === "" && (await carla.textContent(".pw-label")) === "", "cambiar la contraseña limpia el formulario");
+  await shot(carla, "05c-mi-cuenta-celular");
+
   // Salir.
   await carla.click("#logout");
   await carla.waitForSelector("#login");
   check(true, "salir vuelve a la pantalla de entrar");
   await shot(carla, "06-entrar-celular");
+
+  // Entra con la contraseña nueva.
+  await carla.fill("#email", "carla@redactia.test");
+  await carla.fill("#password", "rio verde piano tren");
+  await carla.click("button[type=submit]");
+  await carla.waitForSelector("text=Todavía no estás en ninguna publicación");
+  check(true, "entra con la contraseña nueva");
+  await carla.click("#logout");
+  await carla.waitForSelector("#login");
 
   // Un link de invitación usado ya no sirve.
   await carla.goto(link);

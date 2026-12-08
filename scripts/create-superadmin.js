@@ -17,7 +17,7 @@ if (!email) {
   console.error('Uso: npm run create-superadmin -- email@ejemplo.com "Nombre"  (con REDACTIA_PASSWORD puesta)');
   process.exit(1);
 }
-const problem = passwordProblem(password);
+const problem = passwordProblem(password, [nameArg, email]);
 if (problem) {
   console.error(`REDACTIA_PASSWORD: ${problem}`);
   process.exit(1);
