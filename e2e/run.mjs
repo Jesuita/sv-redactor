@@ -117,12 +117,15 @@ try {
   await page.fill("#voice", "Directa y cercana.");
   await page.fill("#styleRules", "No adjetivar.\nAtribuir siempre.");
   await page.click("#addsection");
-  await page.locator(".section-row").last().locator("input[type=text]").fill("Turismo");
+  await page.locator(".section-row").last().locator("[data-name]").fill("Turismo");
+  // El color se puede pegar como código.
+  await page.locator(".section-row").last().locator("[data-hex]").fill("c2410c");
+  check((await page.locator(".section-row").last().locator("input[type=color]").inputValue()) === "#c2410c", "pegar el código del color cambia el cuadrito");
   await page.locator(".section-row").first().locator("[data-remove]").click();
   await page.click("button[type=submit]");
   await page.waitForURL(/\/p\/[0-9a-f-]{36}\/configuracion$/);
   check((await page.inputValue("#zone")) === "Alta Gracia, Córdoba", "creada: abre su configuración con lo cargado");
-  const sections = await page.locator(".section-row input[type=text]").evaluateAll((inputs) => inputs.map((input) => input.value));
+  const sections = await page.locator(".section-row [data-name]").evaluateAll((inputs) => inputs.map((input) => input.value));
   check(sections[0] === "Política" && sections.at(-1) === "Turismo" && sections.length === 8, "secciones: quitar y agregar");
   await shot(page, "02-configuracion");
 
@@ -428,7 +431,7 @@ try {
   // Configuración: Policiales sin fotos ilustrativas.
   await page.click(".tabs >> text=Configuración");
   await page.waitForSelector("#sections");
-  const stock = await page.$$eval(".section-row", (rows) => rows.map((row) => `${row.querySelector("input[type=text]").value}:${row.querySelector("[data-stock]").checked}`));
+  const stock = await page.$$eval(".section-row", (rows) => rows.map((row) => `${row.querySelector("[data-name]").value}:${row.querySelector("[data-stock]").checked}`));
   check(stock.includes("Policiales:false") && stock.includes("Política:true"), `Policiales no usa fotos ilustrativas; las demás sí (${stock.join(", ")})`);
 
   // Sitio (etapa 3b): la página pública y una clave de la API para la web de la publicación.

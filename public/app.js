@@ -317,8 +317,9 @@ function renderEmpty(main, user) {
 
 function sectionRow(section = { name: "", color: "#57606a", stockPhotos: true }) {
   return `<div class="section-row">
-    <input type="text" value="${esc(section.name)}" aria-label="Nombre de la sección" maxlength="40" placeholder="Nombre de la sección">
+    <input type="text" data-name value="${esc(section.name)}" aria-label="Nombre de la sección" maxlength="40" placeholder="Nombre de la sección">
     <input type="color" value="${esc(section.color)}" aria-label="Color de la sección">
+    <input type="text" class="hex" data-hex value="${esc(section.color)}" maxlength="7" spellcheck="false" aria-label="Código del color (por ejemplo, #c2410c)">
     <label class="check" title="Si el material no trae fotos, la IA puede buscar fotos de banco (salen como «Imagen ilustrativa»)"><input type="checkbox" data-stock ${section.stockPhotos === false ? "" : "checked"}> Fotos ilustrativas</label>
     <button class="secondary" type="button" data-remove aria-label="Quitar la sección">✕</button>
   </div>`;
@@ -385,6 +386,21 @@ function renderPublicationForm(main, pub) {
   list.addEventListener("click", (event) => {
     if (event.target.closest("[data-remove]")) event.target.closest(".section-row").remove();
   });
+  // El color se elige en el cuadrito o pegando su código: los dos quedan iguales.
+  list.addEventListener("input", (event) => {
+    const row = event.target.closest(".section-row");
+    if (!row) return;
+    const picker = row.querySelector("input[type=color]");
+    const hex = row.querySelector("[data-hex]");
+    if (event.target === picker) hex.value = picker.value;
+    if (event.target === hex) {
+      const code = hex.value.trim().replace(/^#?/, "#").toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(code)) picker.value = code;
+    }
+  });
+  list.addEventListener("change", (event) => {
+    if (event.target.matches("[data-hex]")) event.target.value = event.target.closest(".section-row").querySelector("input[type=color]").value;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = {
@@ -397,7 +413,7 @@ function renderPublicationForm(main, pub) {
       voice: form.voice.value,
       styleRules: form.styleRules.value,
       inNetwork: form.inNetwork.checked,
-      sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("input[type=text]").value, color: row.querySelector("input[type=color]").value, stockPhotos: row.querySelector("[data-stock]").checked })),
+      sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("[data-name]").value, color: row.querySelector("input[type=color]").value, stockPhotos: row.querySelector("[data-stock]").checked })),
     };
     try {
       const result = await api(isNew ? "/api/publications" : `/api/publications/${pub.id}`, { method: isNew ? "POST" : "PUT", body, button: event.submitter });
