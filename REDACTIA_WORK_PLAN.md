@@ -7,7 +7,7 @@ Decidido el 2026-12-08:
 - Sale de lo que se construyó para el blog de Brykko (ver `PRODUCTO_CONTENIDO.md` y `BLOG_BOLETIN_WORK_PLAN.md` en el repo de Brykko), pero es un **producto aparte**, con su propio repositorio, base y deploy.
 - Se arma **desde cero y preparado para varias publicaciones**: cada cliente es una publicación con su voz, su público, sus secciones y su marca.
 - **Brykko no se toca** mientras tanto. Se muda al final, cuando RedactIA ya ande: pasa a pedirle las notas por la API y las sigue mostrando en `brykko.com/blog` (lo que suma posicionamiento en Google queda en el dominio de cada uno).
-- **Suban El Volumen** es un cliente más, no la marca del producto. Es un medio local que hoy trabaja con WordPress y publica una mezcla de noticias, sobre todo **a partir de lo que le pasan** (comunicados, mensajes, audios, fotos, PDF) y de **producción propia**. Más adelante va a tener una web propia que use RedactIA.
+- **Suban El Volumen** es un cliente más, no la marca del producto. Es un medio local que hoy trabaja con WordPress y publica una mezcla de noticias, sobre todo **a partir de lo que le pasan** (comunicados, mensajes, audios, fotos, PDF) y de **producción propia**. Lo usa **un equipo de trabajo**, no una sola persona. Más adelante va a tener una web propia que use RedactIA; mientras tanto **no se conecta su WordPress** (decidido el 2026-12-08: no hace falta).
 
 ## Qué cambia respecto del blog de Brykko
 
@@ -28,7 +28,8 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - **Material**: cada publicación tiene su bandeja de entrada. Se puede pegar texto (un mensaje de WhatsApp, un comunicado), poner un link, subir un PDF o fotos. Más adelante, audios y videos.
 - **Borrador**: la IA escribe a partir del material (herramienta estricta, como en Brykko) y devuelve volanta, títulos posibles, copete, cuerpo, sección, epígrafes y **"Falta confirmar"**: lo que el material no dice y una persona debería chequear.
 - **Revisión**: el editor corrige, elige el título y publica. Puede pedirle a la IA cambios puntuales: "más corto", "otro título", "más neutral".
-- **Salida**: una API con las notas publicadas, para que cada sitio las muestre con su diseño. Para Suban El Volumen, mientras siga en WordPress, la nota se manda como borrador a su WordPress.
+- **Equipo**: cada publicación tiene su gente, con tres roles. **Redactor**: carga material y escribe borradores. **Editor**: además revisa y publica. **Administrador**: además configura la publicación y maneja el equipo. Cada nota guarda quién la escribió, quién la revisó y en qué estado está.
+- **Salida**: una API con las notas publicadas, para que cada sitio las muestre con su diseño. Hasta tener su web, Suban El Volumen copia el texto terminado a donde lo publique.
 
 ### Técnica
 
@@ -42,52 +43,52 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 
 - Claude: una noticia a partir de material, unos USD 0,03 a 0,08. Una nota larga con búsqueda web, USD 0,10 a 0,30. Un medio que publica 5 noticias por día gastaría unos USD 5 a 12 por mes.
 - Supabase y Vercel: gratis para empezar (ver la nota de Vercel arriba).
-- Audios y videos (etapa 5): un servicio de transcripción. Se elige y se presupuesta en esa etapa.
+- Audios y videos (etapa 4): un servicio de transcripción. Se elige y se presupuesta en esa etapa.
 - Todo se suma a la línea de Costos del superadmin de RedactIA desde el día uno.
 
 ## Etapas
 
-### 0. Base
+### 0. Base — hecha en local (2026-12-08); falta el deploy
 
 - Repositorio, servidor, base de datos, pruebas y deploy.
-- Publicaciones y usuarios: cada usuario entra con email y contraseña y trabaja en una o varias publicaciones (editor o administrador). Un superadmin de RedactIA ve todas.
-- Panel mínimo: elegir la publicación, ver su configuración.
+- Publicaciones y usuarios: cada usuario entra con email y contraseña y trabaja en una o varias publicaciones, como redactor, editor o administrador. Un superadmin de RedactIA crea las publicaciones y ve todas.
+- Equipo: el administrador invita con un link (el email llega en una etapa posterior; por ahora se copia y se manda), cambia roles y saca gente.
+- Panel mínimo: entrar, elegir la publicación, su configuración (voz, público, zona, reglas de estilo, secciones con color) y su equipo.
+- En local, RedactIA usa su propio esquema (`redactia`) en la base de Postgres que ya existe.
 - **Necesita de vos**: crear el proyecto en Vercel y el de Supabase, y cargar las claves.
+- Hecho: tablas (`publications`, `users`, `memberships`, `sessions`, `invitations`), contraseñas con scrypt, sesión en cookie HttpOnly (en la base solo el hash), freno a los intentos de contraseña, panel (entrar, aceptar invitación, nueva publicación, configuración, equipo), `npm run create-superadmin`, 13 pruebas de unidad y API, y la prueba de navegador (`npm run e2e`).
 
 ### 1. Del material a la noticia
 
 - Bandeja de material: texto, link, PDF y fotos.
 - "Escribir la noticia": borrador con volanta, 3 títulos, copete, cuerpo, sección, epígrafes y "Falta confirmar".
 - Editor de la noticia, cambios pedidos a la IA, publicar o descartar.
+- Trabajo en equipo: estados (borrador, para revisar, publicada, descartada), quién la escribió y quién la revisó, "Mandar a revisión" para los redactores y una lista de lo pendiente para los editores.
+- "Copiar la nota" con su formato, para pegarla donde se publique hoy.
 - Voz de la publicación configurable, para que Suban El Volumen y Brykko escriban distinto.
 
 ### 2. Producción propia
 
 - El editor escribe (o pega lo que escribió) y la IA ayuda: títulos, copete, corrección, acortar, adaptar a redes.
 
-### 3. Salida a WordPress
-
-- Conectar el WordPress de Suban El Volumen (con una contraseña de aplicación de WordPress, sin tocar su instalación).
-- "Mandar a WordPress": la nota va como borrador, con categoría, foto destacada y epígrafes.
-
-### 4. API pública y fotos
+### 3. API pública y fotos
 
 - API para los sitios: notas publicadas, una nota, secciones. Con clave por publicación.
 - Fotos: las del material primero; los bancos (Pixabay) solo si no hay. Unsplash queda afuera hasta revisar sus condiciones para un servicio de terceros.
 
-### 5. Audios y videos
+### 4. Audios y videos
 
 - Transcribir audios de WhatsApp y el audio de los videos, y usar el texto como material.
 
-### 6. Temas y agenda
+### 5. Temas y agenda
 
 - Los temas de la semana de Brykko, mirando la zona de cada publicación.
 
-### 7. Boletín, opiniones y redes
+### 6. Boletín, opiniones y redes
 
 - Pasar las piezas de Brykko: boletín cada dos semanas, opiniones y posteos para redes, por publicación.
 
-### 8. Brykko se muda a RedactIA
+### 7. Brykko se muda a RedactIA
 
 - Copiar sus notas, que `brykko.com/blog` las pida a la API y borrar de Brykko el código duplicado.
 
@@ -97,10 +98,9 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 
 ## Preguntas abiertas
 
-1. ¿Quién va a usar el panel en Suban El Volumen? ¿Solo vos o un equipo?
-2. ¿Conectamos el WordPress actual en la etapa 3, o preferís esperar la web nueva?
-3. Dominio: `redactia.ai`, `redactia.io` y `redactia.com.ar` parecían libres el 2026-12-08 (`redactia.com` es de un curso de redacción en francés).
+1. Dominio: `redactia.ai`, `redactia.io` y `redactia.com.ar` parecían libres el 2026-12-08 (`redactia.com` es de un curso de redacción en francés).
 
 ## Registro
 
-- 2026-12-08: plan inicial.
+- 2026-12-08: plan inicial. Suban El Volumen lo usa un equipo; su WordPress no se conecta (se saca esa etapa).
+- 2026-12-08: etapa 0 andando en local, con pruebas de unidad, de la API y de navegador.
