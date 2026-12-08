@@ -77,12 +77,13 @@ test("selling RedactIA by the API: password reset, sites that open the panel, AI
   const bossCookie = await login("super@t.test", "clave-larga-123");
 
   // --- Me olvidé la contraseña ---
+  const mails = async () => Promise.all((await readdir(outbox)).sort().map(async (name) => JSON.parse(await readFile(path.join(outbox, name), "utf8"))));
   assert.equal((await call("POST", "/api/password/forgot", { email: "nadie@t.test" })).status, 200, "un email sin cuenta responde igual");
-  assert.equal((await readdir(outbox)).length, 0, "y no manda nada");
+  const noAccount = (await mails()).find((item) => item.to[0] === "nadie@t.test");
+  assert.match(noAccount.subject, /No hay una cuenta/, "y le llega un email que lo explica, sin link");
+  assert.doesNotMatch(noAccount.text, /recuperar/);
   assert.equal((await call("POST", "/api/password/forgot", { email: "AD@t.test" })).status, 200);
-  const files = await readdir(outbox);
-  assert.equal(files.length, 1);
-  const mail = JSON.parse(await readFile(path.join(outbox, files[0]), "utf8"));
+  const mail = (await mails()).find((item) => item.to[0] === "ad@t.test");
   assert.deepEqual(mail.to, ["ad@t.test"]);
   const token = mail.text.match(/recuperar\?token=([A-Za-z0-9_-]+)/)[1];
   assert.equal((await call("GET", `/api/password/reset/${token}`)).data.email, "ad@t.test");
@@ -94,6 +95,8 @@ test("selling RedactIA by the API: password reset, sites that open the panel, AI
   assert.equal((await call("POST", `/api/password/reset/${token}`, { password: "otra frase nueva bastante larga" })).status, 404, "el link sirve una sola vez");
   assert.equal((await call("POST", "/api/login", { email: "ad@t.test", password: "una frase nueva bastante larga" })).status, 200);
   assert.equal((await call("GET", "/api/password/reset/inventado-inventado-inventado")).status, 404);
+  for (let i = 0; i < 2; i += 1) await call("POST", "/api/password/forgot", { email: "nadie@t.test" });
+  assert.equal((await call("POST", "/api/password/forgot", { email: "nadie@t.test" })).status, 429, "pocos emails por dirección");
   const cookie = await login("ad@t.test", "una frase nueva bastante larga");
 
   // --- Sitios que abren el panel adentro ---

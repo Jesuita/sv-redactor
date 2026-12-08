@@ -34,6 +34,7 @@ import {
   MAX_ISSUE_NOTES,
   NEWSLETTER_EVERY_DAYS,
   buildConfirmEmail,
+  buildNoAccountEmail,
   buildResetEmail,
   buildNewsletterEmail,
   buildWelcomeEmail,
@@ -55,6 +56,9 @@ export { publicOrigin };
 
 const MAX_BODY = 1_000_000;
 const limiter = createLoginLimiter();
+// "Me olvidé la contraseña" manda emails también a direcciones sin cuenta: pocos por email y por conexión.
+const forgotByEmail = createLoginLimiter({ max: 3 });
+const forgotByIp = createLoginLimiter({ max: 10 });
 let dummyHash = null;
 
 class HttpError extends Error {
@@ -241,20 +245,30 @@ route("POST", "/api/logout", async ({ req, res }) => {
 
 export const RESET_MINUTES = 60;
 
-/** Siempre responde lo mismo, exista o no la cuenta: no deja saber qué emails tienen cuenta. */
+/**
+ * Siempre responde lo mismo, exista o no la cuenta (la pantalla no deja saber qué emails tienen cuenta). El email sí
+ * cambia: con cuenta, el link; sin cuenta, que no hay una y qué hacer (así nadie se queda esperando).
+ */
 route("POST", "/api/password/forgot", async ({ req, body }) => {
   const email = cleanEmail(body.email);
   if (!email) fail(400, "Escribí un email válido.");
   if (!emailReady()) fail(503, "RedactIA todavía no puede mandar emails. Pedile a quien administra RedactIA que te cambie la contraseña.");
-  if (limiter.blocked(`forgot:${email}`)) fail(429, "Ya pediste varios links. Probá de nuevo en 15 minutos.");
-  limiter.fail(`forgot:${email}`);
+  const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim();
+  if (forgotByEmail.blocked(email) || forgotByIp.blocked(ip)) fail(429, "Ya pediste varios links. Probá de nuevo en 15 minutos.");
+  forgotByEmail.fail(email);
+  forgotByIp.fail(ip);
   const user = await db.findUserByEmail(email);
+  const origin = publicOrigin(req);
+  let message;
   if (user) {
     const { token, hash } = newToken();
     await db.createPasswordReset(user.id, hash, RESET_MINUTES);
-    const sent = await sendEmail({ to: email, fromName: "RedactIA", ...buildResetEmail({ name: user.name, resetUrl: `${publicOrigin(req)}/recuperar?token=${token}`, minutes: RESET_MINUTES }) });
-    if (!sent.ok) console.warn("Email para cambiar la contraseña:", sent.error);
+    message = buildResetEmail({ name: user.name, resetUrl: `${origin}/recuperar?token=${token}`, minutes: RESET_MINUTES });
+  } else {
+    message = buildNoAccountEmail({ loginUrl: `${origin}/` });
   }
+  const sent = await sendEmail({ to: email, fromName: "RedactIA", ...message });
+  if (!sent.ok) console.warn("Email de me olvidé la contraseña:", sent.error);
   return { ok: true };
 });
 

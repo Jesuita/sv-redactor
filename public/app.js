@@ -169,7 +169,7 @@ function renderForgot(email = "") {
       await api("/api/password/forgot", { method: "POST", body: { email: sentTo }, button: form.querySelector("button[type=submit]") });
       form.querySelector(".field").remove();
       form.querySelector("button[type=submit]").remove();
-      show(document.getElementById("msg"), `Si ${sentTo} tiene una cuenta, te llega un email con el link en unos minutos (vence en una hora). Mirá también en spam.`, "ok");
+      show(document.getElementById("msg"), `Listo: te mandamos un email a ${sentTo}. Si tiene una cuenta, trae el link para elegir la contraseña nueva (vence en una hora); si no, te explica qué hacer. Llega en unos minutos; mirá también en spam.`, "ok");
     } catch (error) {
       show(document.getElementById("msg"), error.message);
     }

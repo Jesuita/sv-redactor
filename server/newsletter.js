@@ -182,3 +182,18 @@ ${resetUrl}
 Si no lo pediste vos, ignorá este email.`,
   };
 }
+
+/** "Me olvidé la contraseña" con un email sin cuenta: para que no espere un link que no va a llegar. */
+export function buildNoAccountEmail({ loginUrl }) {
+  const pub = { name: "RedactIA", zone: "" };
+  const body = `${paragraph(`<strong style="color:${INK};font-size:20px;font-family:${SERIF}">Con este email no hay una cuenta</strong>`)}
+${paragraph("Alguien pidió cambiar la contraseña de RedactIA con este email, pero no hay ninguna cuenta con esta dirección.")}
+${paragraph("Si trabajás en una publicación que usa RedactIA, quizás tu cuenta está con otro email (probá con ese), o todavía no te invitaron: pedile una invitación a quien la administra.")}
+${button("Ir a entrar", loginUrl)}
+${paragraph("Si no lo pediste vos, ignorá este email.", `font-size:14px;color:${MUTED}`)}`;
+  return {
+    subject: "No hay una cuenta de RedactIA con este email",
+    html: emailShell({ pub, title: "Con este email no hay una cuenta", preheader: "Quizás tu cuenta está con otro email.", body, footer: "Recibiste este email porque alguien pidió cambiar la contraseña de RedactIA con esta dirección." }),
+    text: `Alguien pidió cambiar la contraseña de RedactIA con este email, pero no hay ninguna cuenta con esta dirección. Quizás tu cuenta está con otro email, o todavía no te invitaron: pedile una invitación a quien administra tu publicación.\n\n${loginUrl}\n\nSi no lo pediste vos, ignorá este email.`,
+  };
+}
