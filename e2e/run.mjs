@@ -173,6 +173,11 @@ try {
   await page.waitForSelector("#link");
   const link = await page.inputValue("#link");
   check(link.startsWith(`${BASE}/aceptar?token=`), "la invitación da un link para mandar");
+  const inviteMail = fs.readdirSync(OUTBOX).map((name) => JSON.parse(fs.readFileSync(path.join(OUTBOX, name), "utf8"))).find((mail) => mail.to[0] === "carla@redactia.test" && /invit/.test(mail.subject));
+  check(Boolean(inviteMail?.text.includes(link)) && (await page.textContent("#invlink .notice")).includes("le mandamos la invitación por email"), "la invitación también sale por email, con el mismo link");
+  const wa = await page.getAttribute("#wa", "href");
+  check(wa.startsWith("https://wa.me/?text=") && decodeURIComponent(wa).includes(link), "botón de WhatsApp con el link escrito");
+  await shot(page, "03b-invitacion");
   await page.click("#copy");
   const copied = await page.waitForSelector("#copy:has-text('¡Copiado!')", { timeout: 3000 }).then(() => true, () => false);
   check(copied && (await page.evaluate(() => navigator.clipboard.readText())) === link, "copiar el link");

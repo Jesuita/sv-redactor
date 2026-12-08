@@ -34,6 +34,7 @@ import {
   MAX_ISSUE_NOTES,
   NEWSLETTER_EVERY_DAYS,
   buildConfirmEmail,
+  buildInvitationEmail,
   buildNoAccountEmail,
   buildResetEmail,
   buildNewsletterEmail,
@@ -381,7 +382,16 @@ route("POST", `/api/publications/${ID}/invitations`, async ({ req, params, body 
   if ((await db.listTeam(params[0])).some((member) => member.email === email)) fail(409, "Esa persona ya es del equipo.");
   const { token, hash } = newToken();
   await db.createInvitation({ tokenHash: hash, publicationId: params[0], email, role, invitedBy: user.id, days: INVITATION_DAYS });
-  return { link: `${publicOrigin(req)}/aceptar?token=${token}`, days: INVITATION_DAYS };
+  const link = `${publicOrigin(req)}/aceptar?token=${token}`;
+  // El link también sale por email (si el servidor puede mandar); el panel lo muestra igual para copiarlo o mandarlo por WhatsApp.
+  let emailed = false;
+  if (emailReady()) {
+    const pub = await db.findPublication(params[0]);
+    const sent = await sendEmail({ to: email, fromName: "RedactIA", replyTo: user.email, ...buildInvitationEmail({ publication: pub.name, roleLabel: ROLE_LABELS[role], inviter: user.name, acceptUrl: link, days: INVITATION_DAYS }) });
+    emailed = sent.ok;
+    if (!sent.ok) console.warn("Email de la invitación:", sent.error);
+  }
+  return { link, days: INVITATION_DAYS, emailed };
 });
 
 route("DELETE", `/api/publications/${ID}/invitations`, async ({ req, params, url }) => {

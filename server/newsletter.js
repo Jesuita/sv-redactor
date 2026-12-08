@@ -197,3 +197,23 @@ ${paragraph("Si no lo pediste vos, ignorá este email.", `font-size:14px;color:$
     text: `Alguien pidió cambiar la contraseña de RedactIA con este email, pero no hay ninguna cuenta con esta dirección. Quizás tu cuenta está con otro email, o todavía no te invitaron: pedile una invitación a quien administra tu publicación.\n\n${loginUrl}\n\nSi no lo pediste vos, ignorá este email.`,
   };
 }
+
+/** La invitación a una publicación: el link para sumarse (sirve una vez y vence en `days` días). */
+export function buildInvitationEmail({ publication, roleLabel, inviter = "", acceptUrl, days }) {
+  const pub = { name: "RedactIA", zone: "" };
+  const who = inviter ? `${esc(inviter)} te invitó` : "Te invitaron";
+  const body = `${paragraph(`<strong style="color:${INK};font-size:20px;font-family:${SERIF}">Te invitaron a ${esc(publication)}</strong>`)}
+${paragraph(`${who} a sumarte a <b>${esc(publication)}</b> en RedactIA, la redacción con IA, como <b>${esc(roleLabel.toLowerCase())}</b>.`)}
+${button("Sumarme", acceptUrl)}
+${paragraph(`El link sirve una sola vez y vence en ${days} días. Si ya tenés una cuenta de RedactIA con este email, entrás con tu contraseña; si no, elegís una.`, `font-size:14px;color:${MUTED}`)}
+${paragraph(`Si el botón no anda, copiá este link: <a href="${esc(acceptUrl)}" style="color:${MUTED};word-break:break-all">${esc(acceptUrl)}</a>`, `font-size:12px;color:${MUTED}`)}`;
+  return {
+    subject: `${inviter || "Te invitaron"}${inviter ? " te invitó" : ""} a ${publication} en RedactIA`,
+    html: emailShell({ pub, title: `Te invitaron a ${publication}`, preheader: `Sumate como ${roleLabel.toLowerCase()}.`, body, footer: "Recibiste este email porque alguien te invitó a una publicación de RedactIA. Si no esperabas esta invitación, ignorala." }),
+    text: `${inviter ? `${inviter} te invitó` : "Te invitaron"} a sumarte a ${publication} en RedactIA como ${roleLabel.toLowerCase()}.
+
+${acceptUrl}
+
+El link sirve una sola vez y vence en ${days} días.`,
+  };
+}

@@ -302,3 +302,7 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 html.embedded .top > .brand { display: none; }
 /* El modal muestra su propia carga hasta que llega "redactia:ready". */
 html.embedded .loading { visibility: hidden; }
+
+/* Mandar la invitación por WhatsApp. */
+.button.whatsapp { background: #1fa855; border-color: #1fa855; color: #fff; white-space: nowrap; }
+.button.whatsapp:hover { background: #178a45; border-color: #178a45; }

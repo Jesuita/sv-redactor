@@ -612,9 +612,11 @@ async function renderTeam(main, pub) {
       const result = await api(`/api/publications/${pub.id}/invitations`, { method: "POST", body: { email: invite.invemail.value, role: invite.invrole.value }, button: event.submitter });
       const email = invite.invemail.value;
       await reload();
+      // Por WhatsApp: abre WhatsApp con el mensaje escrito, para elegir a quién mandárselo.
+      const whatsapp = `https://wa.me/?text=${encodeURIComponent(`Te invité a ${pub.name} en RedactIA. Entrá con este link para sumarte (sirve una sola vez y vence en ${result.days} días): ${result.link}`)}`;
       document.getElementById("invlink").innerHTML = `
-        <div class="notice ok">Listo. Mandale este link a <b>${esc(email)}</b> (por WhatsApp o email). Sirve una sola vez y vence en ${result.days} días.</div>
-        <div class="copy-box"><input id="link" readonly value="${esc(result.link)}" aria-label="Link de la invitación"><button class="secondary" type="button" id="copy">Copiar</button></div>`;
+        <div class="notice ok">${result.emailed ? `Listo: le mandamos la invitación por email a <b>${esc(email)}</b>. Si no le llega, mandale el link por WhatsApp o copialo.` : `Listo. Mandale este link a <b>${esc(email)}</b> por WhatsApp o copialo.`} Sirve una sola vez y vence en ${result.days} días.</div>
+        <div class="copy-box"><input id="link" readonly value="${esc(result.link)}" aria-label="Link de la invitación"><button class="secondary" type="button" id="copy">Copiar</button><a class="button whatsapp" id="wa" href="${esc(whatsapp)}" target="_blank" rel="noopener">WhatsApp</a></div>`;
       const copy = document.getElementById("copy");
       copy.addEventListener("click", async () => {
         const input = document.getElementById("link");
