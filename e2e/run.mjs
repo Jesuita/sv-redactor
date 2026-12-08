@@ -86,7 +86,7 @@ try {
   check((await page.locator(".notice.error").count()) === 0, "el aviso de contraseña débil se va solo cuando ya alcanza");
   await shot(page, "00-primer-usuario");
   await page.click("[data-pw-toggle]");
-  check((await page.getAttribute("#password", "type")) === "text", "Mostrar deja ver la contraseña");
+  check((await page.getAttribute("#password", "type")) === "text", "el ojito deja ver la contraseña");
   await page.click("#setup button[type=submit]");
   await page.waitForSelector(".notice.error:has-text('código')");
   check(page.url().endsWith("/") && (await page.locator("#setup").count()) === 1, "código equivocado: avisa y no saca de la pantalla");

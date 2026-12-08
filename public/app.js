@@ -11,7 +11,7 @@ import { renderArticle, renderDesk, renderMaterial, setHelpers } from "./desk.js
 import { renderSite, setHelpers as setSiteHelpers } from "./site-settings.js";
 import { renderReaders, setHelpers as setReadersHelpers } from "./readers.js";
 import { renderNewsletter, setHelpers as setNewsletterHelpers } from "./newsletter-panel.js";
-import { passwordFieldHtml, wirePasswordField } from "./password-field.js";
+import { addPasswordEyes, passwordFieldHtml, wirePasswordField } from "./password-field.js";
 
 const app = document.getElementById("app");
 const state = { me: null };
@@ -22,6 +22,9 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&":
  * Pide algo a la API. Si se le pasa el botón que lo inició, el botón gira mientras trabaja (aria-busy) y no se puede
  * volver a tocar. Si la sesión terminó, vuelve a la pantalla de entrar.
  */
+// Cada campo de contraseña que aparece en pantalla recibe su ojito (password-field.js).
+new MutationObserver(() => addPasswordEyes(document.body)).observe(document.body, { childList: true, subtree: true });
+
 /** El panel abierto dentro de otro sitio (el modal "Escribir con RedactIA" de Brykko). */
 const EMBEDDED = (() => {
   try {

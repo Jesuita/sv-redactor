@@ -154,9 +154,11 @@ details.options summary, details.card summary { cursor: pointer; font-weight: 60
 }
 
 /* Contraseñas: indicador de fuerza */
-.pw-row { display: flex; gap: .5rem; }
-.pw-row input { flex: 1; }
-.pw-row button { flex: none; padding: .45rem .8rem; }
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { width: 100%; padding-right: 2.9rem; }
+.pw-eye { position: absolute; top: 50%; right: .3rem; transform: translateY(-50%); display: grid; place-items: center; width: 2.3rem; height: 2.3rem; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.pw-eye:hover, .pw-eye:focus-visible { color: var(--ink); background: rgba(28, 27, 25, .06); }
+.pw-eye svg { width: 20px; height: 20px; fill: currentColor; }
 .pw-meter { display: flex; align-items: center; gap: .6rem; margin-top: .45rem; min-height: 1.2rem; }
 .pw-bars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; width: 140px; flex: none; }
 .pw-bars i { height: 6px; border-radius: 3px; background: var(--line); }
