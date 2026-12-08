@@ -294,3 +294,6 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .issue { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; }
 #compose .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 #compose .spacer { flex: 1; }
+
+/* Dentro de otro sitio (el modal "Escribir con RedactIA" de Brykko): el modal ya muestra la marca. */
+html.embedded .top > .brand { display: none; }

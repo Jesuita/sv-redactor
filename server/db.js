@@ -249,6 +249,11 @@ async function createDeskTables(db) {
     alter table material_files add column if not exists storage_url text not null default '';
     alter table material_files add column if not exists storage_id text not null default ''
   `);
+  // El aviso al sitio cuando cambia una nota publicada (server/webhook.js): la dirección y el secreto de la firma.
+  await db.query(`
+    alter table publications add column if not exists webhook_url text not null default '';
+    alter table publications add column if not exists webhook_secret text not null default ''
+  `);
   // Boletín (etapa 6).
   await db.query(`
     create table if not exists subscribers (
@@ -1112,6 +1117,23 @@ export async function publicationForApiKey(keyHash) {
   if (!rows[0]) return null;
   await query("update api_keys set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '5 minutes')", [rows[0].id]);
   return findPublication(rows[0].publication_id);
+}
+
+// ---------- El aviso al sitio (server/webhook.js) ----------
+
+export async function publicationWebhook(publicationId) {
+  const { rows } = await query("select webhook_url as url, webhook_secret as secret from publications where id = $1", [publicationId]);
+  return rows[0]?.url && rows[0]?.secret ? rows[0] : null;
+}
+
+/** Guarda la dirección; el secreto se mantiene si ya había uno (para no invalidar avisos en camino). Devuelve el secreto. */
+export async function setPublicationWebhook(publicationId, url, newSecret) {
+  const { rows } = await query(
+    `update publications set webhook_url = $2, webhook_secret = case when webhook_secret = '' then $3 else webhook_secret end
+     where id = $1 returning webhook_secret`,
+    [publicationId, url, newSecret]
+  );
+  return rows[0]?.webhook_secret || "";
 }
 
 // ---------- Temas (etapa 5) ----------

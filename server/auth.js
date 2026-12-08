@@ -55,14 +55,26 @@ export function readCookie(header, name) {
   return "";
 }
 
-/** La cookie de la sesión: solo para el servidor (HttpOnly), y Secure cuando la dirección es https. */
-export function sessionCookie(token, { secure, maxAgeDays = SESSION_DAYS } = {}) {
-  const parts = [`${SESSION_COOKIE}=${encodeURIComponent(token)}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${Math.round(maxAgeDays * 86400)}`];
+/**
+ * La cookie de la sesión: solo para el servidor (HttpOnly), y Secure cuando la dirección es https.
+ *
+ * `embedded`: el panel abierto dentro de otro sitio (el modal "Escribir con RedactIA" de Brykko). Ahí el navegador no
+ * manda una cookie SameSite=Lax, así que va SameSite=None con Partitioned: el navegador la guarda aparte para ese sitio y
+ * solo la manda dentro de él (otro sitio no puede usarla). Sin https no hace falta (localhost es el mismo sitio).
+ */
+export function sessionCookie(token, { secure, embedded = false, maxAgeDays = SESSION_DAYS } = {}) {
+  const partitioned = embedded && secure;
+  const parts = [`${SESSION_COOKIE}=${encodeURIComponent(token)}`, "Path=/", "HttpOnly", partitioned ? "SameSite=None" : "SameSite=Lax", `Max-Age=${Math.round(maxAgeDays * 86400)}`];
   if (secure) parts.push("Secure");
+  if (partitioned) parts.push("Partitioned");
   return parts.join("; ");
 }
 
-export const clearSessionCookie = ({ secure } = {}) => sessionCookie("", { secure, maxAgeDays: 0 });
+/** Borra las dos cookies posibles (la común y la de adentro de otro sitio). */
+export const clearSessionCookie = ({ secure } = {}) => {
+  const plain = sessionCookie("", { secure, maxAgeDays: 0 });
+  return secure ? [plain, sessionCookie("", { secure, embedded: true, maxAgeDays: 0 })] : plain;
+};
 
 /**
  * Freno simple para quien prueba contraseñas: 8 intentos fallidos por email en 15 minutos. Vive en la memoria de cada

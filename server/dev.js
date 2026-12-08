@@ -11,6 +11,8 @@ import { handleRequest } from "./app.js";
 const PUBLIC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
 
+const FRAME_ANCESTORS = "frame-ancestors 'self' https://www.brykko.com https://brykko.com http://localhost:*";
+
 async function serveStatic(req, res) {
   const { pathname } = new URL(req.url || "/", "http://localhost");
   const clean = path.normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, "");
@@ -20,7 +22,8 @@ async function serveStatic(req, res) {
   if (!path.extname(file)) file = path.join(PUBLIC, "index.html");
   try {
     const data = await readFile(file);
-    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache" });
+    // Como en Vercel (vercel.json, headers): el panel se puede abrir dentro de Brykko y de nada más.
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-cache", "content-security-policy": FRAME_ANCESTORS });
     res.end(data);
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });

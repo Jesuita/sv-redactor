@@ -22,6 +22,16 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&":
  * Pide algo a la API. Si se le pasa el botón que lo inició, el botón gira mientras trabaja (aria-busy) y no se puede
  * volver a tocar. Si la sesión terminó, vuelve a la pantalla de entrar.
  */
+/** El panel abierto dentro de otro sitio (el modal "Escribir con RedactIA" de Brykko). */
+const EMBEDDED = (() => {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+if (EMBEDDED) document.documentElement.classList.add("embedded");
+
 async function api(path, { method = "GET", body, button } = {}) {
   button?.setAttribute("aria-busy", "true");
   try {
@@ -70,6 +80,8 @@ async function loadMe() {
 }
 
 async function render() {
+  // Otra pantalla: lo que estuviera sin guardar ya no está en pantalla (desk.js avisa de nuevo si hace falta).
+  if (EMBEDDED) window.parent.postMessage({ type: "redactia:dirty", dirty: false }, "*");
   const url = new URL(location.href);
   try {
     if (url.pathname === "/aceptar") return renderAccept(url.searchParams.get("token") || "");
@@ -116,9 +128,11 @@ async function renderLogin() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      await api("/api/login", { method: "POST", body: { email: form.email.value, password: form.password.value }, button: form.querySelector("button") });
+      // Dentro de otro sitio (el modal de Brykko) la sesión necesita su propia cookie (server/auth.js, sessionCookie).
+      await api("/api/login", { method: "POST", body: { email: form.email.value, password: form.password.value, embedded: EMBEDDED }, button: form.querySelector("button") });
       await loadMe();
-      go("/", { replace: true });
+      // Vuelve a donde se quería ir (el modal abre directo la publicación); desde la portada, a la portada.
+      go(location.pathname.startsWith("/p/") ? location.pathname + location.search : "/", { replace: true });
     } catch (error) {
       show(document.getElementById("msg"), error.message);
     }

@@ -530,9 +530,16 @@ function wireArticle(main, pub, article, desk, extras = null) {
   };
   count();
   form.body.addEventListener("input", count);
+  // Si el panel está dentro de otro sitio (el modal de Brykko), le avisa si hay cambios sin guardar, para que pregunte
+  // antes de cerrarse.
   let dirty = false;
-  form.addEventListener("input", () => (dirty = true));
-  form.addEventListener("change", () => (dirty = true));
+  const setDirty = (value) => {
+    if (dirty === value) return;
+    dirty = value;
+    if (window.self !== window.top) window.parent.postMessage({ type: "redactia:dirty", dirty: value }, "*");
+  };
+  form.addEventListener("input", () => setDirty(true));
+  form.addEventListener("change", () => setDirty(true));
 
   main.querySelectorAll("[data-title]").forEach((button) =>
     button.addEventListener("click", () => {
@@ -540,7 +547,7 @@ function wireArticle(main, pub, article, desk, extras = null) {
       form.title.value = button.dataset.title;
       button.dataset.title = previous;
       button.textContent = previous;
-      dirty = true;
+      setDirty(true);
     })
   );
   main.querySelector("#addconfirm")?.addEventListener("click", () => {
@@ -549,7 +556,7 @@ function wireArticle(main, pub, article, desk, extras = null) {
     const list = main.querySelector("#checklist");
     list.insertAdjacentHTML("beforeend", `<li><label class="check"><input type="checkbox" data-confirm="new"> <span>${h.esc(input.value.trim())}</span></label></li>`);
     input.value = "";
-    dirty = true;
+    setDirty(true);
   });
 
   const collect = () => ({
@@ -565,7 +572,7 @@ function wireArticle(main, pub, article, desk, extras = null) {
   });
   const save = async (button) => {
     await h.api(base, { method: "PUT", body: collect(), button });
-    dirty = false;
+    setDirty(false);
   };
   const photoEditor = wirePhotos(h, {
     main,
@@ -573,7 +580,7 @@ function wireArticle(main, pub, article, desk, extras = null) {
     article,
     prepareFile,
     msg,
-    onChange: () => (dirty = true),
+    onChange: () => setDirty(true),
     save: () => (dirty && main.querySelector("#save") ? save() : Promise.resolve()),
     reload: async (message) => {
       await renderArticle(main, pub, article.id);

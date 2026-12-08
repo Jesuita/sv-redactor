@@ -47,6 +47,7 @@ import {
 import { isSecure, publicOrigin } from "./origin.js";
 import { NETWORK_DAYS, coverForVersion, networkMaterialText, versionSources } from "./network.js";
 import { MAX_IMPORT, articleSlug, cleanImport } from "./import.js";
+import { cleanWebhookUrl, newWebhookSecret, sendWebhook } from "./webhook.js";
 import { remotePhoto, checkStorage, cloudinaryConfig, destroyPhoto, fileBytes, placeFile, uploadPhoto, withBytes } from "./storage.js";
 export { publicOrigin };
 
@@ -110,11 +111,11 @@ async function requireRole(user, publicationId, action) {
 
 const publicUser = (user) => ({ id: user.id, email: user.email, name: user.name, isSuperadmin: user.isSuperadmin });
 
-async function startSession(res, req, user) {
+async function startSession(res, req, user, { embedded = false } = {}) {
   const { token, hash } = newToken();
   await db.createSession(user.id, hash, SESSION_DAYS);
   await db.touchLogin(user.id);
-  res.setHeader("set-cookie", sessionCookie(token, { secure: isSecure(req) }));
+  res.setHeader("set-cookie", sessionCookie(token, { secure: isSecure(req), embedded }));
 }
 
 // ---------- Rutas ----------
@@ -165,7 +166,7 @@ route("POST", "/api/login", async ({ req, res, body }) => {
     fail(401, "El email o la contraseña no coinciden.");
   }
   limiter.reset(key);
-  await startSession(res, req, user);
+  await startSession(res, req, user, { embedded: body.embedded === true });
   return { ok: true };
 });
 
@@ -572,6 +573,20 @@ route("GET", `${P}/articles/${ID}`, async ({ req, params }) => {
   return { article, material, extras, opinions, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
 });
 
+/**
+ * Si la nota estaba o quedó publicada, avisa al sitio de la publicación (server/webhook.js) para que la traiga ya. Espera
+ * el aviso unos segundos a lo sumo y nunca falla por él. Devuelve la nota como quedó.
+ */
+async function tellSite(publicationId, before, after) {
+  if (before?.status !== "published" && after?.status !== "published") return after;
+  const hook = await db.publicationWebhook(publicationId).catch(() => null);
+  if (!hook) return after;
+  const event = after?.status === "published" ? (before?.status === "published" ? "article.updated" : "article.published") : "article.unpublished";
+  const sent = await sendWebhook({ url: hook.url, secret: hook.secret, payload: { event, publicationId, articleId: after?.id || before?.id } });
+  if (!sent.ok) console.warn(`Aviso al sitio (${event}):`, sent.error || sent.status);
+  return after;
+}
+
 route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
   const { role } = await deskContext(req, params[0]);
   const current = await articleOr404(params[0], params[1]);
@@ -579,7 +594,7 @@ route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
   const [publication, files] = await Promise.all([db.findPublication(params[0]), db.publicationPhotos(params[0], Array.isArray(body.photos) ? body.photos.map((photo) => photo?.fileId) : [])]);
   const { article, error } = cleanArticle(body, current, { sections: publication.sections, files });
   if (error) fail(400, error);
-  return { article: await db.updateArticle(params[0], current.id, article) };
+  return { article: await tellSite(params[0], current, await db.updateArticle(params[0], current.id, article)) };
 });
 
 route("POST", `${P}/articles/${ID}/status`, async ({ req, params, body }) => {
@@ -589,7 +604,7 @@ route("POST", `${P}/articles/${ID}/status`, async ({ req, params, body }) => {
   if (!STATUS_LABELS[to]) fail(400, "Ese estado no existe.");
   if (!canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id })) fail(403, "Tu rol no permite ese cambio.");
   if (to === "published") await db.ensureArticleSlug(params[0], article.id, articleSlug(article.title));
-  return { article: await db.setArticleStatus(params[0], article.id, to, user.id) };
+  return { article: await tellSite(params[0], article, await db.setArticleStatus(params[0], article.id, to, user.id)) };
 });
 
 route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
@@ -603,7 +618,7 @@ route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
   const files = material ? await withBytes(await db.materialFilesWithData(material.id)) : [];
   const result = await runAi(params[0], (config) => reviseArticle({ ...config, publication, article: current, material, files, instruction }));
   const ai = { ...(current.ai || {}), revisions: (current.ai?.revisions || 0) + 1, costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
-  return { article: await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai }) };
+  return { article: await tellSite(params[0], current, await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai })) };
 });
 
 /** Posteos para redes: la IA escribe los textos y el titular de la imagen (etapa 6). */
@@ -715,7 +730,7 @@ route("POST", `${P}/articles/${ID}/illustrate`, async ({ req, params }) => {
   const inner = result.photos.filter((photo) => photo.slot !== "cover");
   const photos = [...cover, ...(current.photos || []), ...inner].map(({ slot, ...photo }) => photo);
   const ai = { ...(current.ai || {}), costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
-  return { article: await db.updateArticle(params[0], current.id, { ...current, photos, ai }), added: result.photos.length };
+  return { article: await tellSite(params[0], current, await db.updateArticle(params[0], current.id, { ...current, photos, ai })), added: result.photos.length };
 });
 
 // ---------- La API para los sitios (etapa 3b) ----------
@@ -759,6 +774,19 @@ route("OPTIONS", "/api/v1/.*", async () => ({ raw: "", status: 204, headers: COR
 route("GET", "/api/v1/publication", async ({ req }) => {
   const pub = await apiPublicationOr401(req);
   return { headers: API_CACHE, data: { publication: apiPublication(pub, publicOrigin(req)) } };
+});
+
+/**
+ * El sitio registra adónde avisarle cuando cambia una nota publicada (server/webhook.js) y recibe el secreto de la firma.
+ * También devuelve la dirección del panel de la publicación, para abrirlo dentro del sitio.
+ */
+route("POST", "/api/v1/webhook", async ({ req, body }) => {
+  const pub = await apiPublicationOr401(req);
+  const url = cleanWebhookUrl(body.url);
+  if (!url) fail(400, "La dirección del aviso tiene que ser https.");
+  const secret = await db.setPublicationWebhook(pub.id, url, newWebhookSecret());
+  const origin = publicOrigin(req);
+  return { headers: CORS_HEADERS, data: { url, secret, publicationId: pub.id, panelUrl: `${origin}/p/${pub.id}` } };
 });
 
 /**
