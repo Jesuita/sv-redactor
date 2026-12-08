@@ -113,12 +113,68 @@ export async function renderDesk(main, pub) {
       <p class="muted small writing" id="writing" hidden>La IA está escribiendo. Puede tardar hasta un minuto…</p>
     </form>
     ${topicsCard(pub, desk)}
+    ${networkCard(pub, desk)}
     ${listCard(pub, "Para revisar", review, "Nada para revisar.")}
     ${listCard(pub, "Borradores", drafts, "No hay borradores.")}
     ${materialCard(pub, desk.materials)}
     ${listCard(pub, "Publicadas", published, "Todavía no hay notas publicadas.")}`;
   wireMaterialForm(main, pub);
   wireTopics(main, pub, desk);
+  wireNetwork(main, pub, desk);
+}
+
+// ---------- La red (etapa 7) ----------
+
+const longDate = (value) => new Date(value).toLocaleDateString("es-AR", { day: "numeric", month: "short" });
+
+function networkCard(pub, desk) {
+  if (!desk.network) return "";
+  const items = desk.network
+    .map(
+      (note) => `<li class="topic net-note" data-net="${h.esc(note.id)}">
+        ${note.cover ? `<img src="/api/public/files/${h.esc(note.cover)}" alt="" loading="lazy">` : ""}
+        <div>
+          <div class="topic-top"><span class="topic-kind">${h.esc(note.publication.name)} · ${longDate(note.publishedAt)}</span>${note.section ? `<span class="kick">${h.esc(note.section)}</span>` : ""}</div>
+          <b>${h.esc(note.title)}</b>
+          ${note.summary ? `<p class="muted small">${h.esc(note.summary)}</p>` : ""}
+          <div class="actions">${
+            note.versionId
+              ? `<a class="secondary button" href="/p/${pub.id}/nota/${h.esc(note.versionId)}" data-go>Ver nuestra versión</a>`
+              : `<button class="primary" type="button" data-net-write ${desk.aiEnabled ? "" : "disabled"}>Escribir nuestra versión</button>`
+          }<a class="link" href="/s/${h.esc(note.publication.slug)}/${h.esc(note.id)}" target="_blank" rel="noopener">Ver la original ↗</a></div>
+        </div>
+      </li>`
+    )
+    .join("");
+  return `<section class="card list-card" id="network">
+    <h2>De la red <span class="count">${desk.network.length}</span></h2>
+    <p class="muted small">Lo que publicaron las otras publicaciones de la red en el último mes. La IA escribe tu versión con tu voz, sin copiar el texto, y cita la original.</p>
+    <div id="netmsg" class="notice"></div>
+    ${items ? `<ul class="topics">${items}</ul>` : `<p class="muted">Todavía no hay notas de otras publicaciones de la red.</p>`}
+    <p class="muted small writing" id="netwriting" hidden>La IA está escribiendo tu versión. Puede tardar hasta un minuto…</p>
+  </section>`;
+}
+
+function wireNetwork(main, pub, desk) {
+  const card = main.querySelector("#network");
+  if (!card) return;
+  card.querySelectorAll("[data-net-write]").forEach((button) =>
+    button.addEventListener("click", async () => {
+      const id = button.closest("[data-net]").dataset.net;
+      card.querySelectorAll("[data-net-write]").forEach((item) => (item.disabled = true));
+      button.setAttribute("aria-busy", "true");
+      card.querySelector("#netwriting").hidden = false;
+      try {
+        const { article } = await h.api(`/api/publications/${pub.id}/network/${id}/write`, { method: "POST", body: {} });
+        h.go(`/p/${pub.id}/nota/${article.id}`);
+      } catch (error) {
+        card.querySelectorAll("[data-net-write]").forEach((item) => (item.disabled = !desk.aiEnabled));
+        button.removeAttribute("aria-busy");
+        card.querySelector("#netwriting").hidden = true;
+        h.show(card.querySelector("#netmsg"), error.message);
+      }
+    })
+  );
 }
 
 // ---------- Temas y agenda (etapa 5) ----------

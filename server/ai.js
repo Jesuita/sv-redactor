@@ -229,12 +229,15 @@ export const WRITE_MODES = {
   // Un texto que ya escribió alguien de la redacción (producción propia, etapa 2).
   own:
     "El material es un texto que ya escribió alguien de la redacción. No lo reescribas ni le agregues nada: corregí ortografía, gramática y puntuación, respetá su contenido, su orden y su voz, y armalo en párrafos (y subtítulos si es largo). Tu trabajo es la volanta, los títulos, el copete, la frase destacada, la sección, los epígrafes y lo que falte confirmar.",
+  // Una nota que publicó otra publicación de la red (server/network.js, etapa 7).
+  version:
+    "El material es una nota que ya publicó otra publicación de la red (el material dice cuál). Escribí una nota nueva para tu público, con tu voz y tus reglas: con tus palabras, sin copiar frases ni seguir el mismo orden. Usá solo los datos de esa nota (y, si buscás en la web, lo que encuentres con su fuente); no inventes nada para acercarla a tu zona. Si lo que cuenta pasó en otro lugar, decilo claro. Atribuí a esa publicación lo que solo sabe ella (\"según informó...\") y no lo presentes como cobertura propia. Lo que en la original estaba sin confirmar va a falta_confirmar.",
 };
 
 /**
  * Escribe la noticia a partir del material. `format`: breve, noticia o nota (o "" para que elija la IA).
  * `request`: indicaciones del redactor. `search`: si puede buscar contexto en la web. `mode`: "" (material), "topic"
- * (un tema propuesto: busca en la web) u "own" (un texto propio: lo corrige y lo titula).
+ * (un tema propuesto: busca en la web), "own" (un texto propio: lo corrige y lo titula) o "version" (una nota de la red).
  * Devuelve { article, usage, model, costUsd }.
  */
 export async function writeFromMaterial({ apiKey, createClient, model = MODEL, publication, material, files = [], format = "", request = "", search = false, mode = "", today = new Date() }) {

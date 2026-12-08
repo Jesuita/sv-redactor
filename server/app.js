@@ -45,6 +45,7 @@ import {
   verifyNewsletterToken,
 } from "./newsletter.js";
 import { isSecure, publicOrigin } from "./origin.js";
+import { NETWORK_DAYS, coverForVersion, networkMaterialText, versionSources } from "./network.js";
 export { publicOrigin };
 
 const MAX_BODY = 1_000_000;
@@ -414,9 +415,10 @@ async function articleOr404(publicationId, articleId) {
 
 route("GET", `${P}/desk`, async ({ req, params }) => {
   const { role } = await deskContext(req, params[0]);
-  const [materials, articles, usage] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0])]);
+  const [materials, articles, usage, publication] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0]), db.findPublication(params[0])]);
   const topics = await db.listTopics(params[0]);
-  return { role, materials, articles, topics, topicKinds: TOPIC_KINDS, socialChannels: SOCIAL_CHANNELS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+  const network = publication.inNetwork ? await db.networkArticles(params[0], { days: NETWORK_DAYS }) : null;
+  return { role, materials, articles, topics, network, topicKinds: TOPIC_KINDS, socialChannels: SOCIAL_CHANNELS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
 });
 
 // ---------- Temas y agenda (etapa 5) ----------
@@ -451,6 +453,39 @@ route("POST", `${P}/topics/${ID}/write`, async ({ req, params, body }) => {
   });
   await db.setMaterialStatus(params[0], material.id, "used");
   await db.setTopicStatus(params[0], topic.id, "used", article.id);
+  return { article };
+});
+
+// ---------- La red (etapa 7) ----------
+
+/**
+ * Escribir la versión propia de una nota de otra publicación de la red: la original es el material, la IA la escribe
+ * de nuevo con la voz de esta publicación y queda como borrador, con la original en las fuentes y su portada.
+ */
+route("POST", `${P}/network/${ID}/write`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0]);
+  const publication = await db.findPublication(params[0]);
+  if (!publication.inNetwork) fail(403, "Esta publicación no está en la red (se cambia en Configuración).");
+  const original = await db.findPublishedArticleById(params[1]);
+  const source = original ? await db.findPublication(original.publicationId) : null;
+  if (!original || !source?.inNetwork || source.id === publication.id) fail(404, "No encontré esa nota en la red.");
+  if (await db.findVersion(params[0], original.id)) fail(409, "Esta nota ya tiene su versión en la redacción.");
+  const url = `${publicOrigin(req)}${articlePath(source, original)}`;
+  const material = await db.createMaterial({ publicationId: params[0], text: networkMaterialText(original, source, url), links: [], createdBy: user.id });
+  const format = FORMATS[body.format] ? body.format : "";
+  const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files: [], format, request: String(body.request || "").slice(0, 1000), search: Boolean(body.search), mode: "version" }));
+  const file = original.photos?.[0] ? await db.findPhotoWithData(original.photos[0].fileId) : null;
+  const cover = coverForVersion(original, file, source);
+  const photo = cover ? await db.addLibraryPhoto({ publicationId: params[0], ...cover }) : null;
+  const article = await db.createArticle(params[0], {
+    ...result.article,
+    photos: photo ? [{ fileId: photo.id, caption: cover.caption, after: null, credit: photo.credit, creditUrl: photo.creditUrl, illustrative: photo.illustrative }] : [],
+    sources: versionSources(result.article.sources, { title: `${source.name}: ${original.title}`.slice(0, 160), url }),
+    materialId: material.id,
+    authorId: user.id,
+    ai: { model: result.model, costUsd: result.costUsd, ...result.usage, at: new Date().toISOString(), fromArticleId: original.id, fromPublication: source.name },
+  });
+  await db.setMaterialStatus(params[0], material.id, "used");
   return { article };
 });
 

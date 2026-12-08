@@ -256,6 +256,12 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .topic-kind.kind-servicio { color: var(--ok); }
 .topic-sources a { color: var(--muted); }
 .topic .actions { display: flex; gap: .8rem; align-items: center; margin-top: .2rem; }
+.net-note { grid-template-columns: auto 1fr; align-items: start; gap: .9rem; }
+.net-note:not(:has(img)) { grid-template-columns: 1fr; }
+.net-note img { width: 96px; height: 72px; object-fit: cover; border-radius: 6px; background: var(--line); }
+.net-note > div { display: grid; gap: .35rem; }
+.net-note .kick { font-size: .78rem; color: var(--muted); }
+@media (max-width: 560px) { .net-note img { width: 72px; height: 54px; } }
 
 /* Lectores (etapa 6) */
 .comments { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: .7rem; }

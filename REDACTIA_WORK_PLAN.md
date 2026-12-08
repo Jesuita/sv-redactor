@@ -121,7 +121,8 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 
 ### 7. Brykko se muda a RedactIA
 
-- Copiar sus notas, que `brykko.com/blog` las pida a la API y borrar de Brykko el código duplicado.
+- Hecho, la red (2026-12-08): en Configuración, "Está en la red" (también al crear la publicación). Las publicaciones de la red ven en Redacción la tarjeta "De la red": lo que publicaron las demás en el último mes, con su nombre y portada. "Escribir nuestra versión": la nota original pasa a ser el material y la IA la escribe de nuevo con la voz y para el público de esta publicación, sin copiar frases, atribuyendo lo que solo sabe la original y sin inventar datos de la zona. Queda como borrador, con la original primera en las fuentes y su portada copiada a la biblioteca (con el crédito de la original o el nombre de esa publicación). Una versión por nota (descartada, se puede escribir otra); el costo se suma a quien la escribe.
+- Falta, Brykko se muda: copiar sus notas, que `brykko.com/blog` las pida a la API y borrar de Brykko el código duplicado. Antes hace falta: (1) que las fotos de RedactIA salgan de la base a un almacenamiento de archivos (Cloudinary propio o Supabase Storage), porque las de Brykko están en Cloudinary; (2) crédito de Anthropic en RedactIA para escribir de verdad; (3) un dominio, para que las direcciones de las notas no cambien dos veces. La copia de las notas a la base de producción la corre el usuario. Para las inmobiliarias, "Usar esta nota" pasa a ser la red: cada inmobiliaria con blog sería una publicación de RedactIA.
 
 ### Después
 
@@ -143,3 +144,4 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 - 2026-12-08: etapa 5 (temas y agenda de la zona) y "Es un texto nuestro" de la etapa 2 (61 pruebas y la de navegador).
 - 2026-12-08: etapa 6, opiniones de los lectores (65 pruebas y la de navegador) y posteos para redes (69 pruebas).
 - 2026-12-08: etapa 6, boletín (73 pruebas y la de navegador). Falta cargar en Vercel `RESEND_API_KEY`, `EMAIL_FROM` y `CRON_SECRET`.
+- 2026-12-08: etapa 7, la red: versiones de una nota para otras publicaciones (76 pruebas y la de navegador). La mudanza de Brykko espera almacenamiento de fotos, crédito de la IA y dominio.

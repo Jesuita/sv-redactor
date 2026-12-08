@@ -326,7 +326,7 @@ function sectionRow(section = { name: "", color: "#57606a", stockPhotos: true })
 
 function renderPublicationForm(main, pub) {
   const isNew = !pub;
-  const data = pub || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: null };
+  const data = pub || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: null, inNetwork: false };
   const languages = Object.entries(state.me.languages).map(([id, label]) => `<option value="${id}"${id === data.language ? " selected" : ""}>${esc(label)}</option>`).join("");
   const sections = data.sections || [
     { name: "Locales", color: "#d23a2f" }, { name: "Política", color: "#1f6feb" }, { name: "Economía", color: "#1a7f37" }, { name: "Sociedad", color: "#9a6700" },
@@ -361,6 +361,11 @@ function renderPublicationForm(main, pub) {
         <div class="sections" id="sections">${sections.map(sectionRow).join("")}</div>
         <button class="secondary" type="button" id="addsection">+ Agregar sección</button>
       </div>
+      <div class="card">
+        <h3>La red</h3>
+        <label class="check"><input type="checkbox" id="inNetwork" ${data.inNetwork ? "checked" : ""}> Está en la red</label>
+        <p class="muted small">Las publicaciones de la red ven las notas que publican las demás y pueden escribir su propia versión: la IA la escribe de nuevo, con su voz y para su público, y cita la original. Sus notas publicadas también las ven las otras.</p>
+      </div>
       <button class="primary" type="submit">${isNew ? "Crear la publicación" : "Guardar los cambios"}</button>
     </form>`;
   const form = document.getElementById("pubform");
@@ -391,6 +396,7 @@ function renderPublicationForm(main, pub) {
       audience: form.audience.value,
       voice: form.voice.value,
       styleRules: form.styleRules.value,
+      inNetwork: form.inNetwork.checked,
       sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("input[type=text]").value, color: row.querySelector("input[type=color]").value, stockPhotos: row.querySelector("[data-stock]").checked })),
     };
     try {

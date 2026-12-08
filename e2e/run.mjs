@@ -500,6 +500,38 @@ try {
   check((await page.locator(".issue:has-text('Mandado')").count()) === 1, "queda en Mandados");
   await shot(page, "15-boletin");
 
+  // La red (etapa 7): Diario del Valle entra a la red; una publicación nueva de la red escribe su versión de la nota.
+  await page.click(".tabs >> text=Configuración");
+  await page.waitForSelector("#inNetwork");
+  await page.check("#inNetwork");
+  await page.click("#pubform button[type=submit]");
+  await page.waitForSelector("text=los cambios quedaron guardados");
+  await page.click("text=+ Nueva publicación");
+  await page.waitForSelector("#pubform");
+  await page.fill("#name", "La Voz del Sur");
+  await page.fill("#zone", "Anisacate");
+  await page.check("#inNetwork");
+  await page.click("#pubform button[type=submit]");
+  await page.waitForSelector("h1:has-text('Configuración')");
+  check((await page.isChecked("#inNetwork")), "una publicación nueva puede entrar a la red al crearla");
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("#network");
+  check((await page.textContent("#network")).includes("Corte de luz el martes en barrio Sur") && (await page.textContent("#network .topic-kind")).includes("Diario del Valle"), "De la red: la nota de Diario del Valle, con su nombre");
+  await shot(page, "16-red");
+  await page.click("[data-net-write]");
+  await page.waitForSelector("#title");
+  check((await page.inputValue("#title")).includes("Corte de luz el martes en barrio Sur"), "escribir nuestra versión abre el borrador nuevo");
+  check((await page.locator(".note-photo").count()) === 1 && (await page.textContent(".note-photo .rx-credit")).includes("Diario del Valle"), "la versión trae la portada, con el crédito de Diario del Valle");
+  await page.click("#preview");
+  await page.waitForSelector(".preview-overlay .rx-sources");
+  check((await page.textContent(".preview-overlay .rx-sources")).includes("Diario del Valle: Corte de luz"), "la original va en las fuentes de la versión");
+  await page.click(".preview-overlay [data-close]");
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("#network");
+  check((await page.locator("#network a:has-text('Ver nuestra versión')").count()) === 1 && (await page.locator("[data-net-write]").count()) === 0, "una versión por nota: después se ve «Ver nuestra versión»");
+  await page.goto(noteUrl);
+  await page.waitForSelector("#title");
+
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);
   await carla.waitForSelector(".status:has-text('Publicada')");

@@ -235,6 +235,8 @@ async function createDeskTables(db) {
   // Etapa 6: un secreto propio del servidor (firmas de links), y las opiniones de los lectores.
   await db.query("create table if not exists settings (key text primary key, value text not null, updated_at timestamptz not null default now())");
   await db.query("alter table articles add column if not exists social jsonb");
+  // Etapa 7: la red. Una publicación en la red ve las notas de las demás y escribe su versión.
+  await db.query("alter table publications add column if not exists in_network boolean not null default false");
   // Boletín (etapa 6).
   await db.query(`
     create table if not exists subscribers (
@@ -303,7 +305,7 @@ async function createDeskTables(db) {
 
 // ---------- Publicaciones ----------
 
-const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, created_at, updated_at";
+const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, created_at, updated_at";
 
 const toPublication = (row) =>
   row && {
@@ -316,6 +318,7 @@ const toPublication = (row) =>
     audience: row.audience,
     zone: row.zone,
     styleRules: row.style_rules,
+    inNetwork: Boolean(row.in_network),
     sections: Array.isArray(row.sections) && row.sections.length ? row.sections.map((section) => ({ ...section, stockPhotos: typeof section.stockPhotos === "boolean" ? section.stockPhotos : stockByDefault(section.name) })) : DEFAULT_SECTIONS,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -339,9 +342,9 @@ export async function slugTaken(slug, exceptId = null) {
 
 export async function createPublication(pub) {
   const { rows } = await query(
-    `insert into publications (slug, name, domain, language, voice, audience, zone, style_rules, sections)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) returning ${PUBLICATION_COLUMNS}`,
-    [pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections)]
+    `insert into publications (slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) returning ${PUBLICATION_COLUMNS}`,
+    [pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork)]
   );
   return toPublication(rows[0]);
 }
@@ -349,9 +352,9 @@ export async function createPublication(pub) {
 export async function updatePublication(id, pub) {
   const { rows } = await query(
     `update publications set slug = $2, name = $3, domain = $4, language = $5, voice = $6, audience = $7, zone = $8,
-       style_rules = $9, sections = $10::jsonb, updated_at = now()
+       style_rules = $9, sections = $10::jsonb, in_network = $11, updated_at = now()
      where id = $1 returning ${PUBLICATION_COLUMNS}`,
-    [id, pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections)]
+    [id, pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork)]
   );
   return toPublication(rows[0]);
 }
@@ -626,6 +629,13 @@ export async function stockRefs(publicationId) {
   return rows.map((row) => row.source_ref);
 }
 
+/** Una foto con su contenido y su crédito (para copiarla a otra publicación de la red). */
+export async function findPhotoWithData(fileId) {
+  if (!isUuid(fileId)) return null;
+  const { rows } = await query(`select ${LIBRARY_COLUMNS}, f.data from material_files f where f.id = $1 and f.mime like 'image/%'`, [fileId]);
+  return rows[0] ? { ...toLibraryPhoto(rows[0]), data: rows[0].data } : null;
+}
+
 /** Si una foto está en alguna nota (no se puede borrar). */
 export async function fileInUse(publicationId, fileId) {
   const { rows } = await query("select 1 from articles where publication_id = $1 and photos @> jsonb_build_array(jsonb_build_object('fileId', $2::text)) limit 1", [publicationId, fileId]);
@@ -883,6 +893,42 @@ export async function findPublishedArticleById(id) {
   if (!isUuid(id)) return null;
   const { rows } = await query(`select ${ARTICLE_COLUMNS} ${ARTICLE_JOINS} where a.id = $1 and a.status = 'published'`, [id]);
   return toArticle(rows[0]);
+}
+
+// ---------- La red (etapa 7) ----------
+
+/**
+ * Las notas que publicaron en los últimos `days` días las otras publicaciones de la red, las últimas primero, con la
+ * versión que ya escribió esta publicación (si la hay y no está descartada).
+ */
+export async function networkArticles(publicationId, { days = 30, limit = 20 } = {}) {
+  const { rows } = await query(
+    `select a.id::text, a.title, a.summary, a.section, a.kicker, a.photos, a.published_at,
+            p.id::text as source_id, p.name as source_name, p.slug as source_slug,
+            (select v.id::text from articles v where v.publication_id = $1 and v.status <> 'discarded' and v.ai->>'fromArticleId' = a.id::text
+              order by v.created_at desc limit 1) as version_id
+       from articles a join publications p on p.id = a.publication_id
+      where a.status = 'published' and p.in_network and p.id <> $1 and a.published_at > now() - make_interval(days => $2::int)
+      order by a.published_at desc limit $3`,
+    [publicationId, days, limit]
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    section: row.section,
+    kicker: row.kicker,
+    cover: row.photos?.[0]?.fileId || null,
+    publishedAt: row.published_at,
+    publication: { id: row.source_id, name: row.source_name, slug: row.source_slug },
+    versionId: row.version_id,
+  }));
+}
+
+/** La versión que esta publicación ya escribió de una nota de la red (no descartada), o null. */
+export async function findVersion(publicationId, articleId) {
+  const { rows } = await query("select id::text from articles where publication_id = $1 and status <> 'discarded' and ai->>'fromArticleId' = $2 order by created_at desc limit 1", [publicationId, String(articleId)]);
+  return rows[0]?.id || null;
 }
 
 /** Una foto que se puede mostrar en público: solo si está en una nota publicada de su publicación. */
