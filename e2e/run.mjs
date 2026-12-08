@@ -333,6 +333,19 @@ try {
   check(shareImage?.status === 200 && shareImage.headers.get("content-type") === "image/jpeg", "la nota tiene su imagen para compartir (1200 × 630)");
   check((await visitor.getAttribute(".rx-share-whatsapp", "href")).startsWith("https://wa.me/?text=") && (await visitor.isVisible(".rx-share-copy")), "botones para compartir: WhatsApp, redes y copiar el link");
   check((await visitor.locator(".rx-highlight").count()) === 1, "la nota pública tiene su frase destacada");
+
+  // Opiniones (etapa 6): el lector vota, da ♥ y deja un comentario, que espera a la redacción.
+  await visitor.click("[data-react=yes]");
+  await visitor.waitForSelector("[data-react=yes][aria-pressed=true]");
+  await visitor.click("[data-react=like]");
+  await visitor.waitForSelector("[data-react=like][aria-pressed=true]");
+  check((await visitor.textContent("[data-count=yes]")) === "1" && (await visitor.textContent("[data-count=like]")) === "1", "el lector dice que le sirvió y da ♥");
+  await visitor.fill(".rx-comment-form [name=name]", "Marta");
+  await visitor.fill(".rx-comment-form [name=text]", "¿Hasta qué hora dura el corte?");
+  await visitor.click(".rx-comment-form button");
+  await visitor.waitForSelector(".rx-comment-msg.ok");
+  check((await visitor.locator(".rx-comments li").count()) === 0, "el comentario queda esperando a la redacción");
+  await shot(visitor, "10b-opiniones");
   await shot(visitor, "10-nota-publica");
   await visitor.context().close();
 
@@ -423,6 +436,19 @@ try {
   await page.click(".tabs >> text=Redacción");
   await page.waitForSelector("#topics");
   check((await page.locator(".topic").count()) === 1, "el tema escrito sale de la lista");
+
+  // Lectores: la redacción publica el comentario y aparece en la nota.
+  await page.click(".tabs >> text=Lectores");
+  await page.waitForSelector("#pending .comment");
+  check((await page.textContent("#pending .comment")).includes("¿Hasta qué hora dura el corte?") && (await page.textContent(".stats tbody")).includes("Corte de luz"), "Lectores: el comentario para revisar y lo que dijeron de cada nota");
+  await shot(page, "14-lectores");
+  await page.click("#pending [data-set=approved]");
+  await page.waitForSelector("text=el comentario está publicado");
+  const reader = watch(await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage(), "lector 2");
+  await reader.goto(BASE + publicUrl);
+  await reader.waitForSelector(".rx-comments li");
+  check((await reader.textContent(".rx-comments li")).includes("Marta") && (await reader.textContent("[data-count=like]")) === "1", "el comentario publicado se ve en la nota, con el ♥ contado");
+  await reader.context().close();
 
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);

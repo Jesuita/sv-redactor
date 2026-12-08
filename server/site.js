@@ -7,7 +7,7 @@
  * cuando la publicación decida usarla como su web.
  */
 import * as db from "./db.js";
-import { articleHtml, cardHtml, escapeHtml as esc, updatedDate } from "../public/article-view.js";
+import { articleHtml, cardHtml, escapeHtml as esc, opinionsHtml, updatedDate } from "../public/article-view.js";
 import { slugify } from "./publications.js";
 import { publicOrigin } from "./origin.js";
 import { SHARE_HEIGHT, SHARE_WIDTH, shareImagePath } from "./share-image.js";
@@ -117,7 +117,7 @@ async function renderArticlePage(req, res, pub, id) {
   const article = await db.findPublishedArticle(pub.id, id);
   if (!article) return notFound(res, pub);
   const origin = publicOrigin(req);
-  const extras = await db.articleExtras(pub.id, article);
+  const [extras, opinions] = await Promise.all([db.articleExtras(pub.id, article), db.articleOpinions(article.id)]);
   const body = `<main class="rx-main">
     <a class="rx-back" href="/s/${esc(pub.slug)}">← ${esc(pub.name)}</a>
     ${articleHtml(article, {
@@ -127,6 +127,7 @@ async function renderArticlePage(req, res, pub, id) {
       articleHref: (item) => articlePath(pub, item),
       extras,
       share: { url: origin + articlePath(pub, article), title: article.title },
+      opinions: opinionsHtml(article, opinions),
     })}
   </main>`;
   page(res, 200, {
@@ -135,7 +136,7 @@ async function renderArticlePage(req, res, pub, id) {
     body,
     pub,
     head: articleMeta(article, { pub, origin }),
-    scripts: `<script src="/share.js" defer></script>`,
+    scripts: `<script src="/share.js" defer></script>\n  <script src="/opinions.js" defer></script>`,
   });
 }
 

@@ -141,7 +141,7 @@ export function shareHtml({ url, title }) {
  * también" y el ■ final), fuentes y, si se pasan, los botones para compartir y las notas relacionadas.
  * `extras`: { readAlso, related, relatedTitle } (db.articleExtras). `share`: { url, title }.
  */
-export function articleHtml(article, { pub, photoUrl = () => "", sectionHref = null, articleHref = null, extras = null, share = null } = {}) {
+export function articleHtml(article, { pub, photoUrl = () => "", sectionHref = null, articleHref = null, extras = null, share = null, opinions = "" } = {}) {
   const [cover, ...rest] = article.photos || [];
   const color = sectionColor(pub, article.section);
   const section = article.section
@@ -168,6 +168,7 @@ export function articleHtml(article, { pub, photoUrl = () => "", sectionHref = n
     <div class="rx-body">${bodyHtml(article.body, { photos: rest, photoUrl, highlight: article.highlight, readAlso: extras?.readAlso, articleHref, endMark: true })}</div>
     ${sourcesHtml(article.sources)}
     ${share ? shareHtml(share) : ""}
+    ${opinions}
   </article>${related ? `\n  ${related}` : ""}`;
 }
 
@@ -183,4 +184,31 @@ export function cardHtml(article, { pub, href, photoUrl = () => "" }) {
       <span class="rx-card-date">${escapeHtml(longDate(article.publishedAt))}</span>
     </span>
   </a>`;
+}
+
+/**
+ * Las opiniones al pie de la nota publicada: "¿Te sirvió?", ♥ y los comentarios aprobados, con el formulario para
+ * dejar uno. public/opinions.js los hace andar. `opinions`: { likes, useful: { yes, no }, comments }.
+ */
+export function opinionsHtml(article, opinions) {
+  const comments = opinions.comments || [];
+  return `<section class="rx-opinions" data-article="${escapeHtml(article.id)}">
+    <div class="rx-react">
+      <span class="rx-react-label">¿Te sirvió esta nota?</span>
+      <button type="button" class="rx-vote" data-react="yes" aria-pressed="false">Sí <span data-count="yes">${opinions.useful?.yes || 0}</span></button>
+      <button type="button" class="rx-vote" data-react="no" aria-pressed="false">No <span data-count="no">${opinions.useful?.no || 0}</span></button>
+      <button type="button" class="rx-like" data-react="like" aria-pressed="false" aria-label="Me gusta"><span aria-hidden="true">♥</span> <span data-count="like">${opinions.likes || 0}</span></button>
+      <span class="rx-react-thanks" hidden>¡Gracias!</span>
+    </div>
+    <h2 class="rx-comments-title">Comentarios${comments.length ? ` (${comments.length})` : ""}</h2>
+    ${comments.length ? `<ol class="rx-comments">${comments.map((comment) => `<li><b>${escapeHtml(comment.name)}</b> <time datetime="${escapeHtml(new Date(comment.createdAt).toISOString())}">${escapeHtml(longDate(comment.createdAt))}</time><p>${escapeHtml(comment.text).replace(/\n/g, "<br>")}</p></li>`).join("")}</ol>` : `<p class="rx-comments-empty">Todavía no hay comentarios. Dejá el primero.</p>`}
+    <form class="rx-comment-form">
+      <label>Tu nombre<input name="name" maxlength="60" required autocomplete="name"></label>
+      <label>Tu comentario<textarea name="text" rows="4" maxlength="2000" required></textarea></label>
+      <label class="rx-hp" aria-hidden="true">No completar<input name="website" tabindex="-1" autocomplete="off"></label>
+      <button type="submit">Mandar el comentario</button>
+      <p class="rx-comment-note">Los comentarios se publican después de que los lee la redacción.</p>
+      <p class="rx-comment-msg" role="status" hidden></p>
+    </form>
+  </section>`;
 }

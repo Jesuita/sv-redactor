@@ -27,6 +27,7 @@ import { CORS_HEADERS, MAX_API_KEYS, apiArticle, apiCard, apiPublication, newApi
 import { imagesReady, shareImage } from "./share-image.js";
 import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
 import { TOPIC_KINDS, proposeTopics, topicMaterialText } from "./topics.js";
+import { MAX_COMMENTS_PER_10_MIN, REACTIONS, cleanComment, visitorHash } from "./opinions.js";
 import { isSecure, publicOrigin } from "./origin.js";
 export { publicOrigin };
 
@@ -512,8 +513,8 @@ route("GET", `${P}/articles/${ID}`, async ({ req, params }) => {
   const material = article.materialId ? await db.findMaterial(params[0], article.materialId) : null;
   const statuses = Object.keys(STATUS_LABELS).filter((to) => canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id }));
   const publication = await db.findPublication(params[0]);
-  const extras = await db.articleExtras(params[0], article);
-  return { article, material, extras, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
+  const [extras, opinions] = await Promise.all([db.articleExtras(params[0], article), db.articleOpinions(article.id)]);
+  return { article, material, extras, opinions, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
 });
 
 route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
@@ -697,8 +698,63 @@ route("GET", `/api/v1/articles/${ID}`, async ({ req, params }) => {
   const pub = await apiPublicationOr401(req);
   const article = await db.findPublishedArticle(pub.id, params[0]);
   if (!article) fail(404, "No encontré esa nota (o no está publicada).");
-  const extras = await db.articleExtras(pub.id, article);
-  return { headers: API_CACHE, data: { article: apiArticle(article, { pub, origin: publicOrigin(req), extras }) } };
+  const [extras, opinions] = await Promise.all([db.articleExtras(pub.id, article), db.articleOpinions(article.id)]);
+  return { headers: API_CACHE, data: { article: { ...apiArticle(article, { pub, origin: publicOrigin(req), extras }), opinions } } };
+});
+
+// ---------- Opiniones de los lectores (etapa 6) ----------
+
+async function publishedOr404(articleId) {
+  const article = await db.findPublishedArticleById(articleId);
+  if (!article) fail(404, "Esa nota no está publicada.");
+  return article;
+}
+
+/** ♥ (va y viene) o "¿Te sirvió?" (sí o no, se puede cambiar), sin cuenta: el lector va anonimizado. */
+async function reactTo(req, article, kind, { fromSite = false } = {}) {
+  if (!REACTIONS.includes(kind)) fail(400, "Esa opinión no existe.");
+  return db.react({ publicationId: article.publicationId, articleId: article.id, kind, visitor: visitorHash(req, await db.appSecret(), { fromSite }) });
+}
+
+async function commentOn(req, article, body, { fromSite = false } = {}) {
+  const comment = cleanComment(body);
+  const visitor = visitorHash(req, await db.appSecret(), { fromSite });
+  // A un robot que completó la trampa se le dice que salió bien, para que no insista.
+  if (comment.error === "spam") return { ok: true, status: "pending" };
+  if (comment.error) fail(400, comment.error);
+  if ((await db.recentComments(visitor)) >= MAX_COMMENTS_PER_10_MIN) fail(429, "Mandaste varios comentarios seguidos. Probá en unos minutos.");
+  const saved = await db.addComment({ publicationId: article.publicationId, articleId: article.id, ...comment, visitor });
+  return { ok: true, status: saved.status };
+}
+
+route("POST", `/api/public/articles/${ID}/react`, async ({ req, params, body }) => reactTo(req, await publishedOr404(params[0]), String(body.kind || "")));
+route("POST", `/api/public/articles/${ID}/comments`, async ({ req, params, body }) => commentOn(req, await publishedOr404(params[0]), body), { maxBody: 20_000 });
+
+/**
+ * Lo mismo desde la web de la publicación, con su clave. Como el pedido llega desde el servidor de la web, la web manda
+ * en X-Reader-Id un código propio de cada lector (por ejemplo, de una cookie), que se usa en lugar de su dirección.
+ */
+async function apiArticleOr404(req, articleId) {
+  const pub = await apiPublicationOr401(req);
+  const article = await db.findPublishedArticle(pub.id, articleId);
+  if (!article) fail(404, "No encontré esa nota (o no está publicada).");
+  return article;
+}
+route("POST", `/api/v1/articles/${ID}/react`, async ({ req, params, body }) => ({ headers: CORS_HEADERS, data: await reactTo(req, await apiArticleOr404(req, params[0]), String(body.kind || ""), { fromSite: true }) }));
+route("POST", `/api/v1/articles/${ID}/comments`, async ({ req, params, body }) => ({ headers: CORS_HEADERS, data: await commentOn(req, await apiArticleOr404(req, params[0]), body, { fromSite: true }) }), { maxBody: 20_000 });
+
+/** Para la pestaña Lectores: comentarios para revisar, los últimos revisados y lo que dijeron de cada nota. */
+route("GET", `${P}/opinions`, async ({ req, params }) => {
+  await deskContext(req, params[0], "publish");
+  const [pending, reviewed, stats] = await Promise.all([db.listComments(params[0], { status: "pending" }), db.listComments(params[0], { status: "all", limit: 80 }), db.opinionStats(params[0])]);
+  return { pending, reviewed: reviewed.filter((comment) => comment.status !== "pending").slice(0, 30), stats };
+});
+
+route("POST", `${P}/comments/${ID}`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0], "publish");
+  if (!["approved", "hidden", "pending"].includes(body.status)) fail(400, "Ese estado no existe.");
+  if (!(await db.setCommentStatus(params[0], params[1], body.status, user.id))) fail(404, "No encontré ese comentario.");
+  return { ok: true };
 });
 
 /** La imagen para compartir de una nota publicada: la portada en 1200 × 630. */

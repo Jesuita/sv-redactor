@@ -256,3 +256,13 @@ label.upload[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .topic-kind.kind-servicio { color: var(--ok); }
 .topic-sources a { color: var(--muted); }
 .topic .actions { display: flex; gap: .8rem; align-items: center; margin-top: .2rem; }
+
+/* Lectores (etapa 6) */
+.comments { list-style: none; padding: 0; margin: .6rem 0 0; display: grid; gap: .7rem; }
+.comment { padding: .8rem .9rem; border: 1px solid var(--line); border-radius: 8px; }
+.comment p { margin: .4rem 0 .5rem; }
+.comment .actions { display: flex; gap: .6rem; align-items: center; }
+.stats { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.stats th { text-align: left; font-size: .78rem; color: var(--muted); font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+.stats td { padding: .5rem; border-bottom: 1px solid var(--line); }
+.stats td:not(:first-child), .stats th:not(:first-child) { text-align: right; white-space: nowrap; }

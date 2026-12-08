@@ -232,6 +232,34 @@ async function createDeskTables(db) {
   `);
   await db.query("create index if not exists idx_topics_publication on topics(publication_id, status, created_at desc)");
   await db.query("alter table topics add column if not exists batch_at timestamptz not null default now(), add column if not exists rank integer not null default 0");
+  // Etapa 6: un secreto propio del servidor (firmas de links), y las opiniones de los lectores.
+  await db.query("create table if not exists settings (key text primary key, value text not null, updated_at timestamptz not null default now())");
+  await db.query(`
+    create table if not exists reactions (
+      article_id uuid not null references articles(id) on delete cascade,
+      publication_id uuid not null references publications(id) on delete cascade,
+      slot text not null check (slot in ('like', 'useful')),
+      kind text not null check (kind in ('like', 'yes', 'no')),
+      visitor text not null,
+      created_at timestamptz not null default now(),
+      primary key (article_id, slot, visitor)
+    )
+  `);
+  await db.query(`
+    create table if not exists comments (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      article_id uuid not null references articles(id) on delete cascade,
+      name text not null default '',
+      text text not null,
+      status text not null default 'pending' check (status in ('pending', 'approved', 'hidden')),
+      visitor text not null default '',
+      reviewed_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await db.query("create index if not exists idx_comments_publication on comments(publication_id, status, created_at desc)");
+  await db.query("create index if not exists idx_comments_article on comments(article_id, status, created_at)");
 }
 
 // ---------- Publicaciones ----------
@@ -960,4 +988,106 @@ export async function recentTitles(publicationId) {
     [publicationId]
   );
   return rows.map((row) => row.title);
+}
+
+// ---------- Secreto del servidor (etapa 6) ----------
+
+let secretCache = null;
+
+/** Un secreto al azar que se crea la primera vez y queda en la base: firma links (boletín) y anonimiza a los lectores. */
+export async function appSecret() {
+  if (secretCache) return secretCache;
+  const fresh = (await import("node:crypto")).randomBytes(32).toString("base64url");
+  await query("insert into settings (key, value) values ('app_secret', $1) on conflict (key) do nothing", [fresh]);
+  const { rows } = await query("select value from settings where key = 'app_secret'");
+  secretCache = rows[0].value;
+  return secretCache;
+}
+
+export async function getSetting(key) {
+  const { rows } = await query("select value from settings where key = $1", [key]);
+  return rows[0] ? JSON.parse(rows[0].value) : null;
+}
+
+export async function setSetting(key, value) {
+  await query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value, updated_at = now()", [key, JSON.stringify(value)]);
+}
+
+// ---------- Opiniones de los lectores (etapa 6) ----------
+
+/** ♥, "¿Te sirvió?" y los comentarios aprobados de una nota. */
+export async function articleOpinions(articleId) {
+  if (!isUuid(articleId)) return { likes: 0, useful: { yes: 0, no: 0 }, comments: [] };
+  const [counts, comments] = await Promise.all([
+    query("select kind, count(*)::int as n from reactions where article_id = $1 group by kind", [articleId]),
+    query("select id::text, name, text, created_at from comments where article_id = $1 and status = 'approved' order by created_at limit 200", [articleId]),
+  ]);
+  const n = (kind) => counts.rows.find((row) => row.kind === kind)?.n || 0;
+  return { likes: n("like"), useful: { yes: n("yes"), no: n("no") }, comments: comments.rows.map((row) => ({ id: row.id, name: row.name, text: row.text, createdAt: row.created_at })) };
+}
+
+/**
+ * Un ♥ (se saca si ya estaba) o un voto de "¿Te sirvió?" (se puede cambiar). `visitor`: el lector, anonimizado.
+ * Devuelve las cuentas nuevas y lo que quedó elegido.
+ */
+export async function react({ publicationId, articleId, kind, visitor }) {
+  let mine = kind;
+  if (kind === "like") {
+    const removed = await query("delete from reactions where article_id = $1 and slot = 'like' and visitor = $2", [articleId, visitor]);
+    if (removed.rowCount) mine = null;
+    else await query("insert into reactions (article_id, publication_id, slot, kind, visitor) values ($1, $2, 'like', 'like', $3)", [articleId, publicationId, visitor]);
+  } else {
+    await query(
+      `insert into reactions (article_id, publication_id, slot, kind, visitor) values ($1, $2, 'useful', $3, $4)
+       on conflict (article_id, slot, visitor) do update set kind = excluded.kind, created_at = now()`,
+      [articleId, publicationId, kind, visitor]
+    );
+  }
+  const { likes, useful } = await articleOpinions(articleId);
+  return { likes, useful, mine };
+}
+
+export async function addComment({ publicationId, articleId, name, text, visitor }) {
+  const { rows } = await query("insert into comments (publication_id, article_id, name, text, visitor) values ($1, $2, $3, $4, $5) returning id::text, status", [publicationId, articleId, name, text, visitor]);
+  return rows[0];
+}
+
+/** Cuántos comentarios dejó un lector en los últimos `minutes` (para frenar a quien manda de a muchos). */
+export async function recentComments(visitor, minutes = 10) {
+  const { rows } = await query("select count(*)::int as n from comments where visitor = $1 and created_at > now() - make_interval(mins => $2)", [visitor, minutes]);
+  return rows[0].n;
+}
+
+/** Los comentarios de la publicación: los que esperan y los últimos revisados, con su nota. */
+export async function listComments(publicationId, { status = "pending", limit = 50 } = {}) {
+  const { rows } = await query(
+    `select c.id::text, c.article_id::text, c.name, c.text, c.status, c.created_at, a.title, coalesce(u.name, '') as reviewer
+       from comments c join articles a on a.id = c.article_id left join users u on u.id = c.reviewed_by
+      where c.publication_id = $1 and ($2 = 'all' or c.status = $2)
+      order by c.created_at desc limit $3`,
+    [publicationId, status, limit]
+  );
+  return rows.map((row) => ({ id: row.id, articleId: row.article_id, articleTitle: row.title, name: row.name, text: row.text, status: row.status, reviewer: row.reviewer, createdAt: row.created_at }));
+}
+
+export async function setCommentStatus(publicationId, id, status, userId) {
+  if (!isUuid(id)) return false;
+  const { rowCount } = await query("update comments set status = $3, reviewed_by = $4 where publication_id = $1 and id = $2", [publicationId, id, status, userId]);
+  return rowCount > 0;
+}
+
+/** Lo que dijeron los lectores de las notas publicadas en los últimos `days` días, las más queridas primero. */
+export async function opinionStats(publicationId, { days = 60 } = {}) {
+  const { rows } = await query(
+    `select a.id::text, a.title, a.section, a.published_at,
+            count(*) filter (where r.kind = 'like')::int as likes,
+            count(*) filter (where r.kind = 'yes')::int as yes,
+            count(*) filter (where r.kind = 'no')::int as no,
+            (select count(*)::int from comments c where c.article_id = a.id and c.status = 'approved') as comments
+       from articles a left join reactions r on r.article_id = a.id
+      where a.publication_id = $1 and a.status = 'published' and a.published_at > now() - make_interval(days => $2)
+      group by a.id order by likes desc, yes desc, a.published_at desc limit 50`,
+    [publicationId, days]
+  );
+  return rows.map((row) => ({ id: row.id, title: row.title, section: row.section, publishedAt: row.published_at, likes: row.likes, useful: { yes: row.yes, no: row.no }, comments: row.comments }));
 }

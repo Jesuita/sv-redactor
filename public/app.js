@@ -9,6 +9,7 @@
 import { renderArchive, setArchiveHelpers } from "./archive.js";
 import { renderArticle, renderDesk, renderMaterial, setHelpers } from "./desk.js";
 import { renderSite, setHelpers as setSiteHelpers } from "./site-settings.js";
+import { renderReaders, setHelpers as setReadersHelpers } from "./readers.js";
 import { passwordFieldHtml, wirePasswordField } from "./password-field.js";
 
 const app = document.getElementById("app");
@@ -83,8 +84,9 @@ async function render() {
       return await renderShell(null, "vacio");
     }
     const sub = match[3] && ["nota", "material"].includes(match[2]) ? match[3] : null;
-    const tab = sub ? match[2] : ["inicio", "archivo", "configuracion", "sitio", "equipo"].includes(match[2]) ? match[2] : "inicio";
+    const tab = sub ? match[2] : ["inicio", "archivo", "lectores", "configuracion", "sitio", "equipo"].includes(match[2]) ? match[2] : "inicio";
     if (["configuracion", "sitio", "equipo"].includes(tab) && pub.role !== "admin") return go(`/p/${pub.id}/inicio`, { replace: true });
+    if (tab === "lectores" && pub.role === "redactor") return go(`/p/${pub.id}/inicio`, { replace: true });
     return await renderShell(pub, tab, sub);
   } catch (error) {
     app.innerHTML = `<div class="auth"><div class="auth-card"><span class="brand">Redact<b>IA</b></span><div class="notice error">${esc(error.message)}</div><button class="secondary" onclick="location.reload()">Probar de nuevo</button></div></div>`;
@@ -215,7 +217,7 @@ function renderShell(pub, tab, sub = null) {
   document.title = `${pub ? pub.name : "RedactIA"} · RedactIA`;
   const options = publications.map((item) => `<option value="${item.id}"${item.id === pub?.id ? " selected" : ""}>${esc(item.name)}</option>`).join("");
   const tabs = pub
-    ? [["inicio", "Redacción"], ["archivo", "Archivo"], ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["sitio", "Sitio"], ["equipo", "Equipo"]] : [])]
+    ? [["inicio", "Redacción"], ["archivo", "Archivo"], ...(pub.role !== "redactor" ? [["lectores", "Lectores"]] : []), ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["sitio", "Sitio"], ["equipo", "Equipo"]] : [])]
         .map(([id, label]) => `<a href="/p/${pub.id}/${id}" data-go${id === tab || (id === "inicio" && sub) ? ' aria-current="page"' : ""}>${label}</a>`)
         .join("")
     : "";
@@ -243,6 +245,7 @@ function renderShell(pub, tab, sub = null) {
   if (tab === "configuracion") return renderPublicationForm(main, pub);
   if (tab === "equipo") return renderTeam(main, pub);
   if (tab === "sitio") return renderSite(main, pub);
+  if (tab === "lectores") return renderReaders(main, pub);
   if (tab === "archivo") return renderArchive(main, pub);
   if (tab === "nota") return renderArticle(main, pub, sub);
   if (tab === "material") return renderMaterial(main, pub, sub);
@@ -516,5 +519,6 @@ async function renderTeam(main, pub) {
 
 setHelpers({ api, esc, go, show });
 setSiteHelpers({ api, esc, show });
+setReadersHelpers({ api, esc, show });
 setArchiveHelpers({ api, esc, go, show });
 render();

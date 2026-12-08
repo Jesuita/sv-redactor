@@ -365,10 +365,18 @@ export function articleText(article) {
   return [article.kicker, article.title, article.summary, String(article.body || "").replace(/^## /gm, "")].filter(Boolean).join("\n\n");
 }
 
+/** Lo que dijeron los lectores, en una línea: "♥ 3 · le sirvió a 5 de 6 · 2 comentarios". */
+function opinionsLine(opinions) {
+  if (!opinions) return "";
+  const votes = opinions.useful.yes + opinions.useful.no;
+  const parts = [opinions.likes ? `♥ ${opinions.likes}` : "", votes ? `le sirvió a ${opinions.useful.yes} de ${votes}` : "", opinions.comments.length ? `${opinions.comments.length} ${opinions.comments.length === 1 ? "comentario" : "comentarios"}` : ""].filter(Boolean);
+  return parts.length ? ` · <span class="muted">${parts.join(" · ")}</span>` : "";
+}
+
 export async function renderArticle(main, pub, id) {
   main.innerHTML = `<p class="loading">Cargando la nota…</p>`;
   const [data, desk] = await Promise.all([h.api(`/api/publications/${pub.id}/articles/${id}`), h.api(`/api/publications/${pub.id}/desk`)]);
-  const { article, material, extras, canEdit, statuses, publicUrl } = data;
+  const { article, material, extras, opinions, canEdit, statuses, publicUrl } = data;
   const dis = canEdit ? "" : "disabled";
   const materialPhotos = (material?.files || []).filter((file) => file.mime.startsWith("image/"));
   const section = pub.sections.find((item) => item.name === article.section);
@@ -381,7 +389,7 @@ export async function renderArticle(main, pub, id) {
       <span class="status ${STATUS_CLASS[article.status]}">${STATUS_LABELS[article.status]}</span>
       <span class="muted small">Escribió ${h.esc(article.author || "la IA")}${article.reviewer ? ` · publicó ${h.esc(article.reviewer)}` : ""} · ${ago(article.updatedAt)}${article.ai ? ` · IA: USD ${Number(article.ai.costUsd || 0).toFixed(2)}` : ""}</span>
     </div>
-    ${publicUrl ? `<p class="small public-link">Publicada en <a href="${h.esc(publicUrl)}" target="_blank" rel="noopener">la página pública ↗</a></p>` : ""}
+    ${publicUrl ? `<p class="small public-link">Publicada en <a href="${h.esc(publicUrl)}" target="_blank" rel="noopener">la página pública ↗</a>${opinionsLine(opinions)}</p>` : ""}
     <div id="msg" class="notice"></div>
     <form id="article" class="editor">
       <div class="card">
