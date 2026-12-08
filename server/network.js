@@ -39,6 +39,10 @@ export function coverForVersion(article, file, source) {
     name: file.name || "",
     mime: file.mime,
     data: file.data,
+    // Si ya está en Cloudinary, la copia usa la misma foto (no se sube dos veces).
+    size: file.size ?? null,
+    storageUrl: file.storageUrl || "",
+    storageId: file.storageId || "",
     width: file.width ?? null,
     height: file.height ?? null,
     credit: file.credit || cover.credit || source.name,

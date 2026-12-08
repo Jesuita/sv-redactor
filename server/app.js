@@ -46,6 +46,7 @@ import {
 } from "./newsletter.js";
 import { isSecure, publicOrigin } from "./origin.js";
 import { NETWORK_DAYS, coverForVersion, networkMaterialText, versionSources } from "./network.js";
+import { checkStorage, cloudinaryConfig, destroyPhoto, fileBytes, placeFile, uploadPhoto, withBytes } from "./storage.js";
 export { publicOrigin };
 
 const MAX_BODY = 1_000_000;
@@ -125,11 +126,12 @@ const ID = "([0-9a-f-]{36})";
  * Para saber si el servidor llega a la base sin entrar a los logs. Solo dice un código corto (nunca la dirección ni la
  * clave): "sin DATABASE_URL", ENOTFOUND (el servidor no existe o es solo IPv6), 28P01 (clave equivocada), etc.
  */
-route("GET", "/api/health", async () => {
+route("GET", "/api/health", async ({ url }) => {
   try {
     await db.ensureSchema();
     await db.query("select 1");
-    return { ok: true, database: "ok", ai: Boolean(aiConfig()), photos: photoBank()?.name || null, images: await imagesReady() };
+    const storageCheck = url.searchParams.get("check") === "storage" ? { storageCheck: await checkStorage() } : {};
+    return { ok: true, database: "ok", ai: Boolean(aiConfig()), photos: photoBank()?.name || null, images: await imagesReady(), storage: cloudinaryConfig() ? "Cloudinary" : "base", ...storageCheck };
   } catch (error) {
     // Los errores de código (no de conexión) no llevan datos de la base: su mensaje dice qué faltó.
     const where = (String(error.stack).split("\n")[1] || "").replace(/.*[\\/]/, "").trim();
@@ -476,7 +478,7 @@ route("POST", `${P}/network/${ID}/write`, async ({ req, params, body }) => {
   const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files: [], format, request: String(body.request || "").slice(0, 1000), search: Boolean(body.search), mode: "version" }));
   const file = original.photos?.[0] ? await db.findPhotoWithData(original.photos[0].fileId) : null;
   const cover = coverForVersion(original, file, source);
-  const photo = cover ? await db.addLibraryPhoto({ publicationId: params[0], ...cover }) : null;
+  const photo = cover ? await db.addLibraryPhoto({ publicationId: params[0], ...(await placeFile(params[0], cover)) }) : null;
   const article = await db.createArticle(params[0], {
     ...result.article,
     photos: photo ? [{ fileId: photo.id, caption: cover.caption, after: null, credit: photo.credit, creditUrl: photo.creditUrl, illustrative: photo.illustrative }] : [],
@@ -527,7 +529,7 @@ route(
     const file = cleanUpload(body);
     if (file.error) fail(400, file.error);
     if ((await db.countMaterialFiles(params[1])).n >= MAX_FILES) fail(400, `Un material puede tener hasta ${MAX_FILES} archivos.`);
-    return { file: await db.addMaterialFile({ materialId: params[1], publicationId: params[0], ...file }) };
+    return { file: await db.addMaterialFile({ materialId: params[1], publicationId: params[0], ...(await placeFile(params[0], file)) }) };
   },
   { maxBody: 4_400_000 }
 );
@@ -535,7 +537,8 @@ route(
 route("DELETE", `${P}/materials/${ID}/files/${ID}`, async ({ req, params }) => {
   await deskContext(req, params[0]);
   if (await db.fileInUse(params[0], params[2])) fail(409, "Esa foto está en una nota: sacala de la nota primero.");
-  await db.deleteMaterialFile(params[0], params[1], params[2]);
+  const storageId = await db.deleteMaterialFile(params[0], params[1], params[2]);
+  if (storageId) await destroyPhoto(storageId);
   return { ok: true };
 });
 
@@ -543,7 +546,7 @@ route("POST", `${P}/materials/${ID}/write`, async ({ req, params, body }) => {
   const { user } = await deskContext(req, params[0]);
   const [publication, material] = await Promise.all([db.findPublication(params[0]), materialOr404(params[0], params[1])]);
   if (material.status === "discarded") fail(409, "Ese material está descartado.");
-  const files = await db.materialFilesWithData(material.id);
+  const files = await withBytes(await db.materialFilesWithData(material.id));
   if (!material.text && !material.links.some((link) => link.text) && !files.length) fail(400, "El material está vacío: no hay texto, ni un link que se pudiera leer, ni archivos.");
   const format = FORMATS[body.format] ? body.format : "";
   const mode = body.own ? "own" : "";
@@ -595,7 +598,7 @@ route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
   if (!instruction) fail(400, "Escribí qué cambio querés.");
   const publication = await db.findPublication(params[0]);
   const material = current.materialId ? await db.findMaterial(params[0], current.materialId) : null;
-  const files = material ? await db.materialFilesWithData(material.id) : [];
+  const files = material ? await withBytes(await db.materialFilesWithData(material.id)) : [];
   const result = await runAi(params[0], (config) => reviseArticle({ ...config, publication, article: current, material, files, instruction }));
   const ai = { ...(current.ai || {}), revisions: (current.ai?.revisions || 0) + 1, costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
   return { article: await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai }) };
@@ -644,8 +647,12 @@ function bankOr503() {
 }
 
 /** Guarda una foto del banco en la biblioteca (si ya estaba, devuelve esa). */
-const storeBankPhoto = (publicationId, photo, downloaded, caption = "") =>
-  db.addLibraryPhoto({ publicationId, source: "pixabay", sourceRef: `pixabay:${photo.id}`, name: `pixabay-${photo.id}`, ...downloaded, ...pixabayCredit(photo), caption });
+const storeBankPhoto = async (publicationId, photo, downloaded, caption = "") => {
+  const sourceRef = `pixabay:${photo.id}`;
+  const existing = await db.findLibraryPhotoByRef(publicationId, sourceRef);
+  if (existing) return existing;
+  return db.addLibraryPhoto({ publicationId, source: "pixabay", sourceRef, name: `pixabay-${photo.id}`, ...(await placeFile(publicationId, downloaded)), ...pixabayCredit(photo), caption });
+};
 
 /** La biblioteca: todas las fotos de la publicación, las más nuevas primero. */
 route("GET", `${P}/photos`, async ({ req, params, url }) => {
@@ -680,7 +687,7 @@ route(
     const file = cleanUpload(body);
     if (file.error) fail(400, file.error);
     if (!file.mime.startsWith("image/")) fail(400, "Acá van solo fotos (JPG, PNG o WebP).");
-    return { photo: await db.addLibraryPhoto({ publicationId: params[0], source: "upload", ...file }) };
+    return { photo: await db.addLibraryPhoto({ publicationId: params[0], source: "upload", ...(await placeFile(params[0], file)) }) };
   },
   { maxBody: 4_400_000 }
 );
@@ -833,7 +840,7 @@ route("GET", `/api/public/articles/${ID}/compartir\\.jpg`, async ({ params }) =>
   const article = await db.findPublishedArticleById(params[0]);
   const file = article?.photos?.[0] ? await db.findPublicFile(article.photos[0].fileId) : null;
   if (!file) fail(404, "Esa nota no tiene imagen para compartir.");
-  const image = await shareImage(file.data);
+  const image = await shareImage(await fileBytes(file));
   return { raw: image, headers: { "content-type": "image/jpeg", "content-length": image.length, "cache-control": "public, max-age=86400, s-maxage=2592000", "x-content-type-options": "nosniff" } };
 });
 
@@ -1040,11 +1047,15 @@ route("POST", `${P}/newsletter/unsubscribe`, async ({ req, params, body }) => {
  * La tarea diaria (vercel.json, crons): sigue mandando los boletines que quedaron a medio mandar por el límite diario.
  * Vercel la llama con "Authorization: Bearer CRON_SECRET".
  */
-route("GET", "/api/cron/newsletter", async ({ req }) => {
+function requireCron(req) {
   const secret = process.env.CRON_SECRET || "";
   const given = String(req.headers.authorization || "");
   const expected = `Bearer ${secret}`;
   if (!secret || given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) fail(401, "No autorizado.");
+}
+
+/** Lo que falta de los boletines a medio mandar. */
+async function newsletterCron() {
   if (!emailReady()) return { skipped: emailMissing() };
   const results = [];
   for (const row of await db.sendingIssues()) {
@@ -1053,12 +1064,40 @@ route("GET", "/api/cron/newsletter", async ({ req }) => {
     if (pub && issue) results.push({ issue: issue.id, ...(await sendIssueBatch(pub, issue, siteOrigin())) });
   }
   return { results };
+}
+
+/** Pasa a Cloudinary, de a tandas, las fotos que quedaron en la base (las de antes de configurarlo). */
+export async function movePhotosToStorage(limit = 40) {
+  if (!cloudinaryConfig()) return { skipped: "Falta CLOUDINARY_URL." };
+  let moved = 0;
+  const errors = [];
+  for (const file of await db.filesToMove(limit)) {
+    try {
+      await db.setFileStorage(file.id, await uploadPhoto({ publicationId: file.publication_id, data: file.data, mime: file.mime }));
+      moved += 1;
+    } catch (error) {
+      errors.push(error.message);
+    }
+  }
+  return { moved, left: await db.countFilesToMove(), errors: errors.slice(0, 3) };
+}
+
+/** La tarea diaria de Vercel (vercel.json): los boletines a medio mandar y las fotos que faltan pasar a Cloudinary. */
+route("GET", "/api/cron/daily", async ({ req }) => {
+  requireCron(req);
+  return { newsletter: await newsletterCron(), photos: await movePhotosToStorage() };
+});
+
+route("GET", "/api/cron/newsletter", async ({ req }) => {
+  requireCron(req);
+  return newsletterCron();
 });
 
 /** Las fotos de las notas publicadas, para la página pública (sin sesión). Las demás no se pueden ver así. */
 route("GET", `/api/public/files/${ID}`, async ({ params }) => {
   const file = await db.findPublicFile(params[0]);
   if (!file) fail(404, "No encontré esa foto.");
+  if (!file.data && file.storageUrl) return { raw: "", status: 302, headers: { location: file.storageUrl, "cache-control": "public, max-age=86400, s-maxage=86400" } };
   return { raw: file.data, headers: { "content-type": file.mime, "content-length": file.data.length, "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } };
 });
 
@@ -1066,6 +1105,7 @@ route("GET", `/api/files/${ID}`, async ({ req, params }) => {
   const user = await requireUser(req);
   const file = await db.findFile(params[0]);
   if (!file || !(await db.roleIn(user, file.publication_id))) fail(404, "No encontré ese archivo.");
+  if (!file.data && file.storageUrl) return { raw: "", status: 302, headers: { location: file.storageUrl, "cache-control": "private, max-age=86400" } };
   return {
     raw: file.data,
     headers: {

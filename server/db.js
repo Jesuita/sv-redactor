@@ -237,6 +237,12 @@ async function createDeskTables(db) {
   await db.query("alter table articles add column if not exists social jsonb");
   // Etapa 7: la red. Una publicación en la red ve las notas de las demás y escribe su versión.
   await db.query("alter table publications add column if not exists in_network boolean not null default false");
+  // Las fotos en Cloudinary (server/storage.js): sin los bytes en la base, con su dirección y su nombre allá.
+  await db.query(`
+    alter table material_files alter column data drop not null;
+    alter table material_files add column if not exists storage_url text not null default '';
+    alter table material_files add column if not exists storage_id text not null default ''
+  `);
   // Boletín (etapa 6).
   await db.query(`
     create table if not exists subscribers (
@@ -557,11 +563,11 @@ export async function setMaterialStatus(publicationId, id, status) {
   await query("update materials set status = $3 where publication_id = $1 and id = $2", [publicationId, id, status]);
 }
 
-export async function addMaterialFile({ materialId, publicationId, name, mime, data, width = null, height = null }) {
+export async function addMaterialFile({ materialId, publicationId, name, mime, data, size = null, width = null, height = null, storageUrl = "", storageId = "" }) {
   const { rows } = await query(
-    `insert into material_files (material_id, publication_id, name, mime, size, width, height, data)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id::text, name, mime, size, width, height`,
-    [materialId, publicationId, name, mime, data.length, width, height, data]
+    `insert into material_files (material_id, publication_id, name, mime, size, width, height, data, storage_url, storage_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id::text, name, mime, size, width, height`,
+    [materialId, publicationId, name, mime, size ?? data.length, width, height, data || null, storageUrl, storageId]
   );
   return rows[0];
 }
@@ -571,27 +577,38 @@ export async function countMaterialFiles(materialId) {
   return rows[0];
 }
 
+/** Borra un archivo del material. Devuelve su nombre en Cloudinary si ya no lo usa nadie (para borrarlo allá), o "". */
 export async function deleteMaterialFile(publicationId, materialId, fileId) {
-  if (!isUuid(fileId)) return;
-  await query("delete from material_files where publication_id = $1 and material_id = $2 and id = $3", [publicationId, materialId, fileId]);
+  if (!isUuid(fileId)) return "";
+  const { rows } = await query("delete from material_files where publication_id = $1 and material_id = $2 and id = $3 returning storage_id", [publicationId, materialId, fileId]);
+  const storageId = rows[0]?.storage_id || "";
+  if (!storageId) return "";
+  const { rows: others } = await query("select 1 from material_files where storage_id = $1 limit 1", [storageId]);
+  return others.length ? "" : storageId;
 }
 
 /** Los archivos de un material con su contenido (para la IA). */
 export async function materialFilesWithData(materialId) {
-  const { rows } = await query("select id::text, name, mime, data from material_files where material_id = $1 order by created_at", [materialId]);
+  const { rows } = await query(`select id::text, name, mime, data, storage_url as "storageUrl" from material_files where material_id = $1 order by created_at`, [materialId]);
   return rows;
 }
 
+/** Una foto de la biblioteca por su origen ("pixabay:123"), o null. */
+export async function findLibraryPhotoByRef(publicationId, sourceRef) {
+  const { rows } = await query(`select ${LIBRARY_COLUMNS} from material_files f where f.publication_id = $1 and f.source_ref = $2 limit 1`, [publicationId, sourceRef]);
+  return toLibraryPhoto(rows[0]);
+}
+
 /** Una foto suelta de la biblioteca (de un banco o subida sin material). Si ya estaba (`sourceRef`), devuelve esa. */
-export async function addLibraryPhoto({ publicationId, source, sourceRef = "", name = "", mime, data, width = null, height = null, credit = "", creditUrl = "", caption = "" }) {
+export async function addLibraryPhoto({ publicationId, source, sourceRef = "", name = "", mime, data, size = null, width = null, height = null, credit = "", creditUrl = "", caption = "", storageUrl = "", storageId = "" }) {
   if (sourceRef) {
     const { rows } = await query(`select ${LIBRARY_COLUMNS} from material_files f where f.publication_id = $1 and f.source_ref = $2 limit 1`, [publicationId, sourceRef]);
     if (rows[0]) return toLibraryPhoto(rows[0]);
   }
   const { rows } = await query(
-    `insert into material_files (material_id, publication_id, source, source_ref, name, mime, size, width, height, data, credit, credit_url, caption)
-     values (null, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning ${LIBRARY_COLUMNS.replace(/f\./g, "")}`,
-    [publicationId, source, sourceRef, name, mime, data.length, width, height, data, credit, creditUrl, caption]
+    `insert into material_files (material_id, publication_id, source, source_ref, name, mime, size, width, height, data, credit, credit_url, caption, storage_url, storage_id)
+     values (null, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning ${LIBRARY_COLUMNS.replace(/f\./g, "")}`,
+    [publicationId, source, sourceRef, name, mime, size ?? data.length, width, height, data || null, credit, creditUrl, caption, storageUrl, storageId]
   );
   return toLibraryPhoto(rows[0]);
 }
@@ -632,8 +649,8 @@ export async function stockRefs(publicationId) {
 /** Una foto con su contenido y su crédito (para copiarla a otra publicación de la red). */
 export async function findPhotoWithData(fileId) {
   if (!isUuid(fileId)) return null;
-  const { rows } = await query(`select ${LIBRARY_COLUMNS}, f.data from material_files f where f.id = $1 and f.mime like 'image/%'`, [fileId]);
-  return rows[0] ? { ...toLibraryPhoto(rows[0]), data: rows[0].data } : null;
+  const { rows } = await query(`select ${LIBRARY_COLUMNS}, f.data, f.size, f.storage_url, f.storage_id from material_files f where f.id = $1 and f.mime like 'image/%'`, [fileId]);
+  return rows[0] ? { ...toLibraryPhoto(rows[0]), data: rows[0].data, size: rows[0].size, storageUrl: rows[0].storage_url, storageId: rows[0].storage_id } : null;
 }
 
 /** Si una foto está en alguna nota (no se puede borrar). */
@@ -645,8 +662,24 @@ export async function fileInUse(publicationId, fileId) {
 /** Un archivo con su contenido, solo si es de esa publicación. */
 export async function findFile(fileId) {
   if (!isUuid(fileId)) return null;
-  const { rows } = await query("select id::text, publication_id::text, name, mime, data from material_files where id = $1", [fileId]);
+  const { rows } = await query(`select id::text, publication_id::text, name, mime, data, storage_url as "storageUrl" from material_files where id = $1`, [fileId]);
   return rows[0] || null;
+}
+
+/** Fotos que todavía están en la base, para pasarlas a Cloudinary de a tandas. */
+export async function filesToMove(limit = 40) {
+  const { rows } = await query("select id::text, publication_id::text, mime, data from material_files where data is not null and storage_url = '' and mime like 'image/%' order by created_at limit $1", [limit]);
+  return rows;
+}
+
+export async function countFilesToMove() {
+  const { rows } = await query("select count(*)::int as n from material_files where data is not null and storage_url = '' and mime like 'image/%'");
+  return rows[0].n;
+}
+
+/** La foto ya está en Cloudinary: se guarda dónde y se sacan los bytes de la base. */
+export async function setFileStorage(id, { url, publicId }) {
+  await query("update material_files set storage_url = $2, storage_id = $3, data = null where id = $1", [id, url, publicId]);
 }
 
 // ---------- Notas ----------
@@ -935,7 +968,7 @@ export async function findVersion(publicationId, articleId) {
 export async function findPublicFile(fileId) {
   if (!isUuid(fileId)) return null;
   const { rows } = await query(
-    `select f.id::text, f.mime, f.name, f.data from material_files f
+    `select f.id::text, f.mime, f.name, f.data, f.storage_url as "storageUrl" from material_files f
       where f.id = $1 and f.mime like 'image/%'
         and exists (select 1 from articles a where a.publication_id = f.publication_id and a.status = 'published'
                      and a.photos @> jsonb_build_array(jsonb_build_object('fileId', f.id::text)))`,

@@ -112,6 +112,8 @@ export const loadImage = (url) =>
   new Promise((resolve) => {
     if (!url) return resolve(null);
     const image = new Image();
+    // Las fotos guardadas en Cloudinary llegan por una redirección: sin esto, el lienzo no se puede descargar.
+    image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () => resolve(null);
     image.src = url;

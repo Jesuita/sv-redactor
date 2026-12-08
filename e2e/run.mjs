@@ -44,7 +44,7 @@ await db.ensureSchema();
 const SETUP_CODE = "codigo de la prueba";
 const SUPER_PASSWORD = "nube faro queso tigre";
 
-const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", PIXABAY_API_KEY: "", RESEND_API_KEY: "", EMAIL_FROM: "", EMAIL_TEST_OUTBOX: OUTBOX, SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "", PIXABAY_API_KEY: "", RESEND_API_KEY: "", EMAIL_FROM: "", EMAIL_TEST_OUTBOX: OUTBOX, CLOUDINARY_URL: "", SETUP_CODE }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (chunk) => String(chunk).includes("RedactIA en") && resolve());
   server.on("exit", (code) => reject(new Error(`El servidor se cerró (${code}).`)));

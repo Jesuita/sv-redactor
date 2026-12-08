@@ -2,7 +2,7 @@
   "buildCommand": "",
   "outputDirectory": "public",
   "regions": ["gru1"],
-  "crons": [{ "path": "/api/cron/newsletter", "schedule": "0 13 * * *" }],
+  "crons": [{ "path": "/api/cron/daily", "schedule": "0 13 * * *" }],
   "functions": {
     "api/index.js": { "maxDuration": 300 }
   },
