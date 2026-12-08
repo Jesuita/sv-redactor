@@ -24,7 +24,7 @@ import { MAX_FILES, STATUS_LABELS, canEdit, canTransition, cleanArticle, cleanUp
 import { cleanLinks, readLink } from "./links.js";
 import { articlePath, handleSite } from "./site.js";
 import { CORS_HEADERS, MAX_API_KEYS, apiArticle, apiCard, apiPublication, newApiKey, readApiKey } from "./public-api.js";
-import { shareImage } from "./share-image.js";
+import { imagesReady, shareImage } from "./share-image.js";
 import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
 import { isSecure, publicOrigin } from "./origin.js";
 export { publicOrigin };
@@ -110,7 +110,7 @@ route("GET", "/api/health", async () => {
   try {
     await db.ensureSchema();
     await db.query("select 1");
-    return { ok: true, database: "ok", ai: Boolean(aiConfig()), photos: photoBank()?.name || null };
+    return { ok: true, database: "ok", ai: Boolean(aiConfig()), photos: photoBank()?.name || null, images: await imagesReady() };
   } catch (error) {
     // Los errores de código (no de conexión) no llevan datos de la base: su mensaje dice qué faltó.
     const where = (String(error.stack).split("\n")[1] || "").replace(/.*[\\/]/, "").trim();

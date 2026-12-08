@@ -20,3 +20,13 @@ export async function shareImage(data) {
 
 /** La dirección de la imagen para compartir: cambia si cambia la portada (así los sitios no muestran la vieja). */
 export const shareImagePath = (article) => (article?.photos?.[0]?.fileId ? `/api/public/articles/${article.id}/compartir.jpg?v=${article.photos[0].fileId.slice(0, 8)}` : null);
+
+/** Si la librería de imágenes carga en este servidor (para /api/health). */
+export async function imagesReady() {
+  try {
+    await loadSharp();
+    return true;
+  } catch {
+    return false;
+  }
+}
