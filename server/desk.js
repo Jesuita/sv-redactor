@@ -4,7 +4,7 @@
  *
  * Estados: draft (borrador) → review (para revisar) → published (publicada); discarded (descartada).
  */
-import { FORMATS } from "./ai.js";
+import { FORMATS, cleanHighlight } from "./ai.js";
 import { can } from "./publications.js";
 
 export const STATUS_LABELS = { draft: "Borrador", review: "Para revisar", published: "Publicada", discarded: "Descartada" };
@@ -76,6 +76,7 @@ export function cleanArticle(input = {}, current, { sections = [], files = [] } 
       // El título elegido o escrito a mano queda entre las opciones.
       titleOptions: [...new Set([title, ...(current.titleOptions || [])])].slice(0, 8),
       summary: pick("summary", (value) => text(value, 600)),
+      highlight: pick("highlight", cleanHighlight),
       body: pick("body", (value) => text(value, 40_000)),
       photos,
       toConfirm,

@@ -33,6 +33,7 @@ export function createTestClient() {
       volanta: "Prueba",
       titulos: newTitles ? [`Otro título: ${subject}`, `Segundo título nuevo: ${subject}`, `Tercer título nuevo: ${subject}`] : revising && current ? [current] : [`${subject} (noticia de prueba)`, `Lo que se sabe: ${subject}`, `${subject}: los detalles`],
       copete: `Según el material recibido, ${subject.charAt(0).toLowerCase()}${subject.slice(1)}. Es una noticia de prueba escrita sin IA.`,
+      destacado: shorter ? "" : "Solo lo que dice el material: la IA no agrega datos",
       bloques: shorter
         ? [{ subtitulo: "", parrafos: [`Versión corta. ${subject}.`] }]
         : [

@@ -55,3 +55,32 @@
 .rx-footer { text-align: center; color: #6b6760; font-size: .8rem; padding: 2rem 1rem; border-top: 1px solid #e4e0d8; }
 .rx-footer a { color: #6b6760; }
 .rx-site .rx-article { background: #fff; padding: 2rem clamp(1rem, 4vw, 2.5rem); border-radius: 8px; border: 1px solid #e4e0d8; }
+
+/* La nota como diario (etapa 3b): frase destacada, "Leé también", ■ final, fuentes, compartir y relacionadas. */
+.rx-highlight { margin: 2rem 0; padding: 1.1rem 0 1.1rem 1.4rem; border-left: 4px solid #1c1b19; }
+.rx-highlight p { margin: 0; font-size: 1.5rem; line-height: 1.3; font-weight: 700; font-style: italic; color: #1c1b19; }
+.rx-highlight p::before { content: "“"; }
+.rx-highlight p::after { content: "”"; }
+.rx-readalso { margin: 1.6rem 0; padding: .85rem 1rem; background: #f6f3ee; border-top: 3px solid #1c1b19; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.rx-readalso-label { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6b6760; margin-bottom: .2rem; }
+.rx-readalso a { font-family: Georgia, "Times New Roman", serif; font-size: 1.12rem; font-weight: 700; line-height: 1.3; color: #1c1b19; text-decoration: none; }
+.rx-readalso a:hover { text-decoration: underline; }
+.rx-end { display: inline-block; margin-left: .35em; font-size: .75em; vertical-align: .05em; }
+.rx-sources { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e4e0d8; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .875rem; color: #6b6760; }
+.rx-sources h2 { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 .4rem; }
+.rx-sources ul { margin: 0; padding-left: 1.1rem; }
+.rx-sources a { color: #3d3a35; }
+.rx-share { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e4e0d8; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.rx-share-label { font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6b6760; margin-right: .3rem; }
+.rx-share-links { display: flex; flex-wrap: wrap; gap: .4rem; }
+.rx-share a, .rx-share button { font: inherit; font-size: .875rem; font-weight: 600; padding: .4rem .8rem; border-radius: 999px; border: 1px solid #cfcac0; background: #fff; color: #1c1b19; text-decoration: none; cursor: pointer; }
+.rx-share a:hover, .rx-share button:hover { border-color: #1c1b19; }
+.rx-share .rx-share-whatsapp { background: #25d366; border-color: #25d366; color: #fff; }
+.rx-share .rx-share-native { background: #1c1b19; border-color: #1c1b19; color: #fff; }
+.rx-share [hidden] { display: none !important; }
+.rx-related { max-width: 1080px; margin: 2.5rem auto 0; }
+.rx-related h2 { font-family: Georgia, "Times New Roman", serif; font-size: 1.5rem; margin: 0 0 1rem; padding-bottom: .4rem; border-bottom: 3px solid #1c1b19; }
+.rx-grid-related .rx-card:first-child { grid-column: auto; flex-direction: column; }
+.rx-grid-related .rx-card:first-child img { width: 100%; aspect-ratio: 16 / 10; min-height: 0; }
+.rx-grid-related .rx-card:first-child .rx-card-title { font-size: 1.25rem; }
+.rx-grid-related .rx-card:first-child .rx-card-body { padding: .9rem 1rem 1.1rem; }

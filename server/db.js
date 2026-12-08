@@ -194,6 +194,25 @@ async function createDeskTables(db) {
       primary key (publication_id, month)
     )
   `);
+  // Etapa 3b: la frase destacada y cuándo se cambió el contenido (para "Actualizada el").
+  await db.query(`
+    alter table articles add column if not exists highlight text not null default '';
+    alter table articles add column if not exists edited_at timestamptz
+  `);
+  await db.query(`
+    create table if not exists api_keys (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      name text not null default '',
+      prefix text not null,
+      key_hash text not null unique,
+      created_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now(),
+      last_used_at timestamptz,
+      revoked_at timestamptz
+    )
+  `);
+  await db.query("create index if not exists idx_articles_published on articles(publication_id, section, published_at desc) where status = 'published'");
 }
 
 // ---------- Publicaciones ----------
@@ -537,7 +556,7 @@ export async function findFile(fileId) {
 // ---------- Notas ----------
 
 const ARTICLE_COLUMNS = `a.id::text, a.publication_id::text, a.material_id::text, a.status, a.format, a.section, a.kicker, a.title, a.title_options,
-  a.summary, a.body, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at,
+  a.summary, a.body, a.highlight, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at, a.edited_at,
   coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer`;
 
 const ARTICLE_JOINS = "from articles a left join users au on au.id = a.author_id left join users re on re.id = a.reviewer_id";
@@ -555,6 +574,7 @@ const toArticle = (row) =>
     titleOptions: row.title_options || [],
     summary: row.summary,
     body: row.body,
+    highlight: row.highlight || "",
     photos: row.photos || [],
     toConfirm: row.to_confirm || [],
     sources: row.sources || [],
@@ -566,12 +586,13 @@ const toArticle = (row) =>
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     publishedAt: row.published_at,
+    editedAt: row.edited_at,
   };
 
 export async function createArticle(publicationId, article) {
   const { rows } = await query(
-    `insert into articles (publication_id, material_id, status, format, section, kicker, title, title_options, summary, body, photos, to_confirm, sources, ai, author_id)
-     values ($1, $2, 'draft', $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14) returning id::text`,
+    `insert into articles (publication_id, material_id, status, format, section, kicker, title, title_options, summary, body, photos, to_confirm, sources, ai, author_id, highlight)
+     values ($1, $2, 'draft', $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14, $15) returning id::text`,
     [
       publicationId,
       article.materialId || null,
@@ -587,6 +608,7 @@ export async function createArticle(publicationId, article) {
       JSON.stringify(article.sources || []),
       article.ai ? JSON.stringify(article.ai) : null,
       article.authorId || null,
+      article.highlight || "",
     ]
   );
   return findArticle(publicationId, rows[0].id);
@@ -629,7 +651,8 @@ export async function listArticles(publicationId, { limit = 150 } = {}) {
 export async function updateArticle(publicationId, id, article) {
   await query(
     `update articles set format = $3, section = $4, kicker = $5, title = $6, title_options = $7::jsonb, summary = $8, body = $9,
-       photos = $10::jsonb, to_confirm = $11::jsonb, sources = $12::jsonb, ai = coalesce($13::jsonb, ai), updated_at = now()
+       photos = $10::jsonb, to_confirm = $11::jsonb, sources = $12::jsonb, ai = coalesce($13::jsonb, ai), highlight = $14, updated_at = now(),
+       edited_at = case when (format, section, kicker, title, summary, body, highlight, photos) is distinct from ($3, $4, $5, $6, $8, $9, $14, $10::jsonb) then now() else edited_at end
      where publication_id = $1 and id = $2`,
     [
       publicationId,
@@ -645,6 +668,7 @@ export async function updateArticle(publicationId, id, article) {
       JSON.stringify(article.toConfirm || []),
       JSON.stringify(article.sources || []),
       article.ai ? JSON.stringify(article.ai) : null,
+      article.highlight || "",
     ]
   );
   return findArticle(publicationId, id);
@@ -712,8 +736,8 @@ export async function searchArticles(publicationId, { q = "", status = "all", se
   const filter = where.join(" and ");
   const [{ rows }, count] = await Promise.all([
     query(
-      `select a.id::text, a.status, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at,
-              a.author_id::text, coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer${withBody ? ", a.body" : ""}
+      `select a.id::text, a.status, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at, a.edited_at,
+              a.author_id::text, coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer${withBody ? ", a.body, a.highlight, a.sources" : ""}
          ${ARTICLE_JOINS}
         where ${filter}
         order by coalesce(a.published_at, a.updated_at) desc
@@ -741,7 +765,8 @@ export async function searchArticles(publicationId, { q = "", status = "all", se
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       publishedAt: row.published_at,
-      ...(withBody ? { body: row.body } : {}),
+      editedAt: row.edited_at,
+      ...(withBody ? { body: row.body, highlight: row.highlight || "", sources: row.sources || [] } : {}),
     })),
   };
 }
@@ -766,6 +791,13 @@ export async function findPublishedArticle(publicationId, id) {
   return article?.status === "published" ? article : null;
 }
 
+/** Una nota publicada, de cualquier publicación (para la imagen para compartir), o null. */
+export async function findPublishedArticleById(id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query(`select ${ARTICLE_COLUMNS} ${ARTICLE_JOINS} where a.id = $1 and a.status = 'published'`, [id]);
+  return toArticle(rows[0]);
+}
+
 /** Una foto que se puede mostrar en público: solo si está en una nota publicada de su publicación. */
 export async function findPublicFile(fileId) {
   if (!isUuid(fileId)) return null;
@@ -777,4 +809,72 @@ export async function findPublicFile(fileId) {
     [fileId]
   );
   return rows[0] || null;
+}
+
+// ---------- La nota como diario (etapa 3b) ----------
+
+const CARD_COLUMNS = "a.id::text, a.section, a.kicker, a.title, a.summary, a.photos, a.published_at";
+const toCard = (row) => ({ id: row.id, section: row.section, kicker: row.kicker, title: row.title, summary: row.summary, photos: (row.photos || []).slice(0, 1), publishedAt: row.published_at });
+
+/**
+ * Lo que acompaña a una nota publicada: "Leé también" (la última de su sección) y hasta `limit` relacionadas (primero
+ * las de su sección, después las últimas de las demás). Nunca la misma nota.
+ */
+export async function articleExtras(publicationId, article, { limit = 3 } = {}) {
+  const id = isUuid(article?.id) ? article.id : "00000000-0000-0000-0000-000000000000";
+  const { rows } = await query(
+    `(select ${CARD_COLUMNS}, 0 as rank from articles a where a.publication_id = $1 and a.status = 'published' and a.id <> $2 and a.section = $3 order by a.published_at desc limit $4)
+     union all
+     (select ${CARD_COLUMNS}, 1 as rank from articles a where a.publication_id = $1 and a.status = 'published' and a.id <> $2 and a.section <> $3 order by a.published_at desc limit $4)
+     order by rank, published_at desc`,
+    [publicationId, id, article?.section || "", limit + 1]
+  );
+  const sameSection = rows.filter((row) => row.rank === 0).map(toCard);
+  const others = rows.filter((row) => row.rank === 1).map(toCard);
+  const readAlso = sameSection[0] || null;
+  // Las relacionadas no repiten la de "Leé también" si hay otras para mostrar.
+  const pool = [...sameSection.slice(readAlso && sameSection.length + others.length > limit ? 1 : 0), ...others];
+  const related = pool.slice(0, limit);
+  return { readAlso, related, relatedTitle: related.length && related.every((item) => item.section === article?.section) ? `Más de ${article.section}` : "Seguí leyendo" };
+}
+
+// ---------- Claves de la API (etapa 3b) ----------
+
+const toApiKey = (row) => row && { id: row.id, name: row.name, prefix: row.prefix, createdAt: row.created_at, lastUsedAt: row.last_used_at, createdBy: row.created_by_name || "" };
+
+export async function listApiKeys(publicationId) {
+  const { rows } = await query(
+    `select k.id::text, k.name, k.prefix, k.created_at, k.last_used_at, coalesce(u.name, '') as created_by_name
+       from api_keys k left join users u on u.id = k.created_by
+      where k.publication_id = $1 and k.revoked_at is null order by k.created_at desc`,
+    [publicationId]
+  );
+  return rows.map(toApiKey);
+}
+
+export async function countApiKeys(publicationId) {
+  const { rows } = await query("select count(*)::int as n from api_keys where publication_id = $1 and revoked_at is null", [publicationId]);
+  return rows[0].n;
+}
+
+export async function createApiKey({ publicationId, name, prefix, keyHash, createdBy }) {
+  const { rows } = await query(
+    "insert into api_keys (publication_id, name, prefix, key_hash, created_by) values ($1, $2, $3, $4, $5) returning id::text, name, prefix, created_at, last_used_at",
+    [publicationId, name, prefix, keyHash, createdBy || null]
+  );
+  return toApiKey(rows[0]);
+}
+
+export async function revokeApiKey(publicationId, id) {
+  if (!isUuid(id)) return false;
+  const { rowCount } = await query("update api_keys set revoked_at = now() where publication_id = $1 and id = $2 and revoked_at is null", [publicationId, id]);
+  return rowCount > 0;
+}
+
+/** La publicación de una clave vigente (y anota que se usó, como mucho una vez cada 5 minutos). */
+export async function publicationForApiKey(keyHash) {
+  const { rows } = await query("select id::text, publication_id::text from api_keys where key_hash = $1 and revoked_at is null", [keyHash]);
+  if (!rows[0]) return null;
+  await query("update api_keys set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '5 minutes')", [rows[0].id]);
+  return findPublication(rows[0].publication_id);
 }

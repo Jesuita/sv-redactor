@@ -288,7 +288,7 @@ export function articleText(article) {
 export async function renderArticle(main, pub, id) {
   main.innerHTML = `<p class="loading">Cargando la nota…</p>`;
   const [data, desk] = await Promise.all([h.api(`/api/publications/${pub.id}/articles/${id}`), h.api(`/api/publications/${pub.id}/desk`)]);
-  const { article, material, canEdit, statuses, publicUrl } = data;
+  const { article, material, extras, canEdit, statuses, publicUrl } = data;
   const dis = canEdit ? "" : "disabled";
   const materialPhotos = (material?.files || []).filter((file) => file.mime.startsWith("image/"));
   const section = pub.sections.find((item) => item.name === article.section);
@@ -320,6 +320,7 @@ export async function renderArticle(main, pub, id) {
             : ""
         }
         <div class="field"><label for="summary">Copete</label><textarea id="summary" rows="3" maxlength="600" ${dis}>${h.esc(article.summary)}</textarea></div>
+        <div class="field"><label for="highlight">Frase destacada<span class="hint">Va en grande en el medio de la nota, como en un diario. Vacía, no sale.</span></label><input id="highlight" maxlength="200" value="${h.esc(article.highlight || "")}" ${dis}></div>
         <div class="field"><label for="body">Cuerpo<span class="hint">Una línea en blanco entre párrafos. "## " al comienzo para un subtítulo. <span id="wordcount"></span></span></label><textarea id="body" class="body-input" rows="18" ${dis}>${h.esc(article.body)}</textarea></div>
       </div>
       ${
@@ -359,10 +360,10 @@ export async function renderArticle(main, pub, id) {
         : ""
     }
     ${material ? `<details class="card"><summary><b>El material original</b></summary>${materialDetails(material)}</details>` : ""}`;
-  wireArticle(main, pub, article, desk);
+  wireArticle(main, pub, article, desk, extras);
 }
 
-function wireArticle(main, pub, article, desk) {
+function wireArticle(main, pub, article, desk, extras = null) {
   const form = main.querySelector("#article");
   const msg = main.querySelector("#msg");
   const base = `/api/publications/${pub.id}/articles/${article.id}`;
@@ -400,6 +401,7 @@ function wireArticle(main, pub, article, desk) {
     kicker: form.kicker.value,
     title: form.title.value,
     summary: form.summary.value,
+    highlight: form.highlight.value,
     body: form.body.value,
     toConfirm: [...main.querySelectorAll("#checklist li")].map((item) => ({ text: item.querySelector("span").textContent, done: item.querySelector("input").checked })),
     photos: photoEditor.collect(),
@@ -464,7 +466,7 @@ function wireArticle(main, pub, article, desk) {
     })
   );
 
-  main.querySelector("#preview").addEventListener("click", () => openPreview(pub, { ...article, ...collect() }));
+  main.querySelector("#preview").addEventListener("click", () => openPreview(pub, { ...article, ...collect() }, extras));
 
   main.querySelector("#copy").addEventListener("click", async (event) => {
     const button = event.currentTarget;
@@ -505,7 +507,7 @@ function wireArticle(main, pub, article, desk) {
 }
 
 /** La nota como se va a ver publicada (el mismo diseño que la página pública), en una ventana encima del editor. */
-export function openPreview(pub, article) {
+export function openPreview(pub, article, extras = null) {
   document.querySelector(".preview-overlay")?.remove();
   const overlay = document.createElement("div");
   overlay.className = "preview-overlay";
@@ -513,7 +515,14 @@ export function openPreview(pub, article) {
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", "Vista previa");
   overlay.innerHTML = `<div class="preview-bar"><b>Vista previa</b><span class="muted small">Así se ve en la página pública${article.status === "published" ? "" : " cuando se publique"}.</span><span class="spacer"></span><button class="secondary" type="button" data-close>Cerrar</button></div>
-    <div class="preview-page">${previewHtml(article, { pub, photoUrl: fileUrl })}</div>`;
+    <div class="preview-page">${previewHtml(article, { pub, photoUrl: fileUrl, extras, articleHref: (item) => `/s/${pub.slug}/${item.id}` })}</div>`;
+  // Los links de la nota (relacionadas, "Leé también", fuentes) se abren aparte, sin perder el editor.
+  overlay.querySelector(".preview-page").addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link) return;
+    event.preventDefault();
+    window.open(link.href, "_blank", "noopener");
+  });
   const close = () => {
     overlay.remove();
     document.removeEventListener("keydown", onKey);

@@ -18,12 +18,16 @@ import {
   sessionCookie,
   verifyPassword,
 } from "./auth.js";
-import { LANGUAGES, ROLES, ROLE_LABELS, can, cleanEmail, cleanName, cleanPublication } from "./publications.js";
+import { LANGUAGES, ROLES, ROLE_LABELS, can, cleanEmail, cleanName, cleanPublication, slugify } from "./publications.js";
 import { FORMATS, QUICK_CHANGES, reviseArticle, writeFromMaterial } from "./ai.js";
 import { MAX_FILES, STATUS_LABELS, canEdit, canTransition, cleanArticle, cleanUpload } from "./desk.js";
 import { cleanLinks, readLink } from "./links.js";
 import { articlePath, handleSite } from "./site.js";
+import { CORS_HEADERS, MAX_API_KEYS, apiArticle, apiCard, apiPublication, newApiKey, readApiKey } from "./public-api.js";
+import { shareImage } from "./share-image.js";
 import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js";
+import { isSecure, publicOrigin } from "./origin.js";
+export { publicOrigin };
 
 const MAX_BODY = 1_000_000;
 const limiter = createLoginLimiter();
@@ -63,13 +67,6 @@ async function readBody(req, max = MAX_BODY) {
   }
 }
 
-const isSecure = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
-
-export function publicOrigin(req, env = process.env) {
-  if (env.PUBLIC_ORIGIN) return env.PUBLIC_ORIGIN.replace(/\/+$/, "");
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost").split(",")[0].trim();
-  return `${isSecure(req) ? "https" : "http"}://${host}`;
-}
 
 async function currentUser(req) {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE);
@@ -470,7 +467,8 @@ route("GET", `${P}/articles/${ID}`, async ({ req, params }) => {
   const material = article.materialId ? await db.findMaterial(params[0], article.materialId) : null;
   const statuses = Object.keys(STATUS_LABELS).filter((to) => canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id }));
   const publication = await db.findPublication(params[0]);
-  return { article, material, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
+  const extras = await db.articleExtras(params[0], article);
+  return { article, material, extras, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
 });
 
 route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
@@ -594,6 +592,79 @@ route("POST", `${P}/articles/${ID}/illustrate`, async ({ req, params }) => {
   return { article: await db.updateArticle(params[0], current.id, { ...current, photos, ai }), added: result.photos.length };
 });
 
+// ---------- La API para los sitios (etapa 3b) ----------
+
+route("GET", `${P}/api-keys`, async ({ req, params }) => {
+  const user = await requireUser(req);
+  await requireRole(user, params[0], "configure");
+  return { keys: await db.listApiKeys(params[0]), origin: publicOrigin(req) };
+});
+
+route("POST", `${P}/api-keys`, async ({ req, params, body }) => {
+  const user = await requireUser(req);
+  await requireRole(user, params[0], "configure");
+  const name = cleanName(body.name).slice(0, 60);
+  if (!name) fail(400, "Poné un nombre para reconocer la clave (por ejemplo, el sitio que la usa).");
+  if ((await db.countApiKeys(params[0])) >= MAX_API_KEYS) fail(400, `Una publicación puede tener hasta ${MAX_API_KEYS} claves. Borrá una que no se use.`);
+  const { key, prefix, hash } = newApiKey();
+  const apiKey = await db.createApiKey({ publicationId: params[0], name, prefix, keyHash: hash, createdBy: user.id });
+  return { key, apiKey };
+});
+
+route("DELETE", `${P}/api-keys/${ID}`, async ({ req, params }) => {
+  const user = await requireUser(req);
+  await requireRole(user, params[0], "configure");
+  if (!(await db.revokeApiKey(params[0], params[1]))) fail(404, "No encontré esa clave.");
+  return { ok: true };
+});
+
+async function apiPublicationOr401(req) {
+  const key = readApiKey(req);
+  if (!key) fail(401, "Falta la clave de la API: mandala en el encabezado Authorization: Bearer rx_…");
+  const pub = await db.publicationForApiKey(hashToken(key));
+  if (!pub) fail(401, "Esa clave de la API no existe o la borraron.");
+  return pub;
+}
+
+const API_CACHE = { ...CORS_HEADERS, "cache-control": "private, max-age=60" };
+
+route("OPTIONS", "/api/v1/.*", async () => ({ raw: "", status: 204, headers: CORS_HEADERS }));
+
+route("GET", "/api/v1/publication", async ({ req }) => {
+  const pub = await apiPublicationOr401(req);
+  return { headers: API_CACHE, data: { publication: apiPublication(pub, publicOrigin(req)) } };
+});
+
+/** Las notas publicadas, las últimas primero. ?section= (nombre o slug), ?q= (palabras), ?page=, ?per_page= (hasta 50). */
+route("GET", "/api/v1/articles", async ({ req, url }) => {
+  const pub = await apiPublicationOr401(req);
+  const origin = publicOrigin(req);
+  const wanted = String(url.searchParams.get("section") || "").trim();
+  const section = wanted ? pub.sections.find((item) => item.name === wanted || slugify(item.name) === wanted)?.name : "";
+  if (wanted && !section) fail(400, `La sección "${wanted.slice(0, 40)}" no existe. Las secciones están en /api/v1/publication.`);
+  const perPage = Math.min(50, Math.max(1, Number(url.searchParams.get("per_page")) || 12));
+  const page = Math.min(1000, Math.max(1, Number(url.searchParams.get("page")) || 1));
+  const { items, total } = await db.searchArticles(pub.id, { status: "published", section, q: String(url.searchParams.get("q") || "").slice(0, 100), limit: perPage, offset: (page - 1) * perPage });
+  return { headers: API_CACHE, data: { items: items.map((article) => apiCard(article, { pub, origin })), total, page, perPage, pages: Math.ceil(total / perPage) } };
+});
+
+route("GET", `/api/v1/articles/${ID}`, async ({ req, params }) => {
+  const pub = await apiPublicationOr401(req);
+  const article = await db.findPublishedArticle(pub.id, params[0]);
+  if (!article) fail(404, "No encontré esa nota (o no está publicada).");
+  const extras = await db.articleExtras(pub.id, article);
+  return { headers: API_CACHE, data: { article: apiArticle(article, { pub, origin: publicOrigin(req), extras }) } };
+});
+
+/** La imagen para compartir de una nota publicada: la portada en 1200 × 630. */
+route("GET", `/api/public/articles/${ID}/compartir\\.jpg`, async ({ params }) => {
+  const article = await db.findPublishedArticleById(params[0]);
+  const file = article?.photos?.[0] ? await db.findPublicFile(article.photos[0].fileId) : null;
+  if (!file) fail(404, "Esa nota no tiene imagen para compartir.");
+  const image = await shareImage(file.data);
+  return { raw: image, headers: { "content-type": "image/jpeg", "content-length": image.length, "cache-control": "public, max-age=86400, s-maxage=2592000", "x-content-type-options": "nosniff" } };
+});
+
 /** Las fotos de las notas publicadas, para la página pública (sin sesión). Las demás no se pueden ver así. */
 route("GET", `/api/public/files/${ID}`, async ({ params }) => {
   const file = await db.findPublicFile(params[0]);
@@ -632,21 +703,24 @@ export async function handleRequest(req, res) {
     return;
   }
   const matches = routes.filter((item) => item.pattern.test(url.pathname));
-  if (!matches.length) return send(res, 404, { error: "No existe esa dirección." });
+  // La API para los sitios se puede pedir desde el navegador de cualquier sitio (también sus errores).
+  const cors = url.pathname.startsWith("/api/v1/") ? CORS_HEADERS : {};
+  if (!matches.length) return send(res, 404, { error: "No existe esa dirección." }, cors);
   const found = matches.find((item) => item.method === method);
-  if (!found) return send(res, 405, { error: "Método no permitido." });
+  if (!found) return send(res, 405, { error: "Método no permitido." }, cors);
   try {
     if (url.pathname !== "/api/health") await db.ensureSchema();
     const body = ["POST", "PUT", "PATCH"].includes(method) ? await readBody(req, found.maxBody) : {};
     const params = url.pathname.match(found.pattern).slice(1);
     const result = await found.handler({ req, res, url, body, params });
-    if (result?.raw) {
-      res.writeHead(200, result.headers);
+    if (result?.raw !== undefined) {
+      res.writeHead(result.status || 200, result.headers);
       return res.end(result.raw);
     }
+    if (result?.data && result.headers) return send(res, 200, result.data, result.headers);
     send(res, 200, result);
   } catch (error) {
-    if (error instanceof HttpError) return send(res, error.status, { error: error.message });
+    if (error instanceof HttpError) return send(res, error.status, { error: error.message }, cors);
     console.error(`[${method} ${url.pathname}]`, error);
     send(res, 500, { error: "Algo falló de nuestro lado. Probá de nuevo." });
   }

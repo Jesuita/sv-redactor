@@ -7,15 +7,17 @@
  * cuando la publicación decida usarla como su web.
  */
 import * as db from "./db.js";
-import { articleHtml, cardHtml, escapeHtml as esc } from "../public/article-view.js";
+import { articleHtml, cardHtml, escapeHtml as esc, updatedDate } from "../public/article-view.js";
 import { slugify } from "./publications.js";
+import { publicOrigin } from "./origin.js";
+import { SHARE_HEIGHT, SHARE_WIDTH, shareImagePath } from "./share-image.js";
 
 const PER_PAGE = 12;
 
 export const photoUrl = (fileId) => `/api/public/files/${fileId}`;
 export const articlePath = (pub, article) => `/s/${pub.slug}/${article.id}-${slugify(article.title).slice(0, 70) || "nota"}`;
 
-function page(res, status, { title, description = "", body, pub = null }) {
+function page(res, status, { title, description = "", body, pub = null, head = "", scripts = "" }) {
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -26,6 +28,9 @@ function page(res, status, { title, description = "", body, pub = null }) {
   ${description ? `<meta name="description" content="${esc(description)}">` : ""}
   <meta property="og:title" content="${esc(title)}">
   ${description ? `<meta property="og:description" content="${esc(description)}">` : ""}
+  ${pub ? `<meta property="og:site_name" content="${esc(pub.name)}">` : ""}
+  <meta property="og:locale" content="es_AR">
+  ${head}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/article.css">
 </head>
@@ -37,6 +42,7 @@ function page(res, status, { title, description = "", body, pub = null }) {
   }
   ${body}
   <footer class="rx-footer">${pub ? `${esc(pub.name)} · ` : ""}Hecho con <a href="/">RedactIA</a></footer>
+  ${scripts}
 </body>
 </html>`;
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60, s-maxage=60", "x-robots-tag": "noindex, nofollow" });
@@ -87,14 +93,50 @@ async function renderList(res, pub, url) {
   page(res, 200, { title: section ? `${section} · ${pub.name}` : pub.name, description: pub.audience || "", body, pub });
 }
 
-async function renderArticlePage(res, pub, id) {
+/** Las etiquetas para que WhatsApp, Facebook, LinkedIn y X muestren la nota con su foto al compartir el link. */
+export function articleMeta(article, { pub, origin }) {
+  const url = origin + articlePath(pub, article);
+  const image = shareImagePath(article);
+  const updated = updatedDate(article);
+  return [
+    `<meta property="og:type" content="article">`,
+    `<meta property="og:url" content="${esc(url)}">`,
+    image ? `<meta property="og:image" content="${esc(origin + image)}">` : "",
+    image ? `<meta property="og:image:width" content="${SHARE_WIDTH}"><meta property="og:image:height" content="${SHARE_HEIGHT}">` : "",
+    image && article.photos[0].caption ? `<meta property="og:image:alt" content="${esc(article.photos[0].caption)}">` : "",
+    `<meta name="twitter:card" content="${image ? "summary_large_image" : "summary"}">`,
+    article.publishedAt ? `<meta property="article:published_time" content="${esc(new Date(article.publishedAt).toISOString())}">` : "",
+    updated ? `<meta property="article:modified_time" content="${esc(new Date(updated).toISOString())}">` : "",
+    article.section ? `<meta property="article:section" content="${esc(article.section)}">` : "",
+  ]
+    .filter(Boolean)
+    .join("\n  ");
+}
+
+async function renderArticlePage(req, res, pub, id) {
   const article = await db.findPublishedArticle(pub.id, id);
   if (!article) return notFound(res, pub);
+  const origin = publicOrigin(req);
+  const extras = await db.articleExtras(pub.id, article);
   const body = `<main class="rx-main">
     <a class="rx-back" href="/s/${esc(pub.slug)}">← ${esc(pub.name)}</a>
-    ${articleHtml(article, { pub, photoUrl, sectionHref: (name) => listHref(pub, { section: name }) })}
+    ${articleHtml(article, {
+      pub,
+      photoUrl,
+      sectionHref: (name) => listHref(pub, { section: name }),
+      articleHref: (item) => articlePath(pub, item),
+      extras,
+      share: { url: origin + articlePath(pub, article), title: article.title },
+    })}
   </main>`;
-  page(res, 200, { title: `${article.title} · ${pub.name}`, description: article.summary, body, pub });
+  page(res, 200, {
+    title: `${article.title} · ${pub.name}`,
+    description: article.summary,
+    body,
+    pub,
+    head: articleMeta(article, { pub, origin }),
+    scripts: `<script src="/share.js" defer></script>`,
+  });
 }
 
 /** Atiende /s/…; devuelve false si la dirección no es de acá. */
@@ -107,7 +149,7 @@ export async function handleSite(req, res, url) {
   }
   const pub = await db.findPublicationBySlug(match[1]);
   if (!pub) notFound(res);
-  else if (match[2]) await renderArticlePage(res, pub, match[2]);
+  else if (match[2]) await renderArticlePage(req, res, pub, match[2]);
   else await renderList(res, pub, url);
   return true;
 }

@@ -98,7 +98,8 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 
 - Hecho (2026-12-08): página pública de cada publicación en `/s/{publicación}` (portada con las publicadas, filtro por sección, buscador sin importar tildes, páginas de 12) y `/s/{publicación}/{id}-{título}` con la nota; por ahora con `noindex` para no competir con el sitio que la publicación ya tiene. Las fotos se ven sin sesión solo si están en una nota publicada. "Vista previa" en el editor con el mismo diseño (`public/article-view.js`), y la pestaña "Archivo" del panel: todas las notas con buscador y filtros por estado, sección, autor y fechas.
 
-- API para los sitios: notas publicadas, una nota, secciones. Con clave por publicación.
+- Hecho, etapa 3b (2026-12-08), la nota como diario: frase destacada (la propone la IA, el editor la cambia; va en grande en el medio), "Leé también" (la última de la misma sección, antes del segundo subtítulo), ■ al final, "Publicada el" y "Actualizada el" (solo si el texto cambió un día o más después), fuentes al pie, botones para compartir (WhatsApp, Facebook, LinkedIn, X, copiar; en el celular, el menú del teléfono) y notas relacionadas ("Más de {sección}" o "Seguí leyendo"). Imagen para compartir de 1200 × 630 hecha con sharp a partir de la portada, con sus etiquetas og/twitter. Todo igual en la vista previa.
+- Hecho, etapa 3b: API para los sitios en `/api/v1` (`publication`, `articles` con sección, búsqueda y páginas, `articles/{id}` con el cuerpo en HTML, fotos con crédito, imagen para compartir, "Leé también" y relacionadas). Clave por publicación (`Authorization: Bearer rx_…`), creada y borrada en la pestaña nueva "Sitio" (solo administradores); en la base, solo su hash. Se puede pedir desde cualquier sitio (CORS).
 - Fotos: las del material primero; los bancos (Pixabay) solo si no hay. Unsplash queda afuera hasta revisar sus condiciones para un servicio de terceros.
 
 ### 4. Audios y videos
@@ -133,3 +134,4 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 - 2026-12-08: etapa 0 en producción (Supabase por el pooler de transacciones, Vercel en gru1). Primer usuario con la pantalla de alta y `SETUP_CODE`; contraseñas con indicador de fuerza.
 - 2026-12-08: vista previa, página pública con `noindex` y archivo con buscador y filtros (41 pruebas y la de navegador).
 - 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (48 pruebas de unidad y API, y la de navegador).
+- 2026-12-08: clave de Pixabay propia de RedactIA cargada en Vercel (`/api/health` dice qué banco de fotos hay). Etapa 3b, la nota como diario y la API para los sitios (57 pruebas y la de navegador).

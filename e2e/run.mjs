@@ -279,6 +279,7 @@ try {
   await page.waitForSelector(".preview-overlay .rx-title");
   check((await page.textContent(".preview-overlay .rx-title")) === "Corte de luz el martes en barrio Sur, de 8 a 12" && (await page.textContent(".preview-overlay .rx-kicker")) === "Servicios", "vista previa con lo que está en el editor");
   check((await page.locator(".preview-overlay .rx-cover img").count()) === 1 && (await page.locator(".preview-overlay .rx-body h2").count()) >= 1, "vista previa: portada y subtítulos");
+  check((await page.textContent(".preview-overlay .rx-highlight")) === "Solo lo que dice el material: la IA no agrega datos" && (await page.locator(".preview-overlay .rx-end").count()) === 1, "vista previa: la frase destacada que propuso la IA y el ■ final");
   await shot(page, "07b-vista-previa");
   await page.keyboard.press("Escape");
   check((await page.locator(".preview-overlay").count()) === 0, "la vista previa se cierra con Escape");
@@ -327,6 +328,11 @@ try {
   await visitor.waitForSelector(".rx-title");
   check((await visitor.textContent(".rx-kicker")) === "Servicios", "la nota pública tiene lo último guardado");
   check(await visitor.$eval(".rx-cover img", (img) => img.complete && img.naturalWidth > 0), "la foto de portada se ve sin sesión");
+  const ogImage = await visitor.getAttribute("meta[property='og:image']", "content");
+  const shareImage = ogImage ? await fetch(ogImage) : null;
+  check(shareImage?.status === 200 && shareImage.headers.get("content-type") === "image/jpeg", "la nota tiene su imagen para compartir (1200 × 630)");
+  check((await visitor.getAttribute(".rx-share-whatsapp", "href")).startsWith("https://wa.me/?text=") && (await visitor.isVisible(".rx-share-copy")), "botones para compartir: WhatsApp, redes y copiar el link");
+  check((await visitor.locator(".rx-highlight").count()) === 1, "la nota pública tiene su frase destacada");
   await shot(visitor, "10-nota-publica");
   await visitor.context().close();
 
@@ -378,6 +384,27 @@ try {
   await page.waitForSelector("#sections");
   const stock = await page.$$eval(".section-row", (rows) => rows.map((row) => `${row.querySelector("input[type=text]").value}:${row.querySelector("[data-stock]").checked}`));
   check(stock.includes("Policiales:false") && stock.includes("Política:true"), `Policiales no usa fotos ilustrativas; las demás sí (${stock.join(", ")})`);
+
+  // Sitio (etapa 3b): la página pública y una clave de la API para la web de la publicación.
+  await page.click(".tabs >> text=Sitio");
+  await page.waitForSelector("#newkey");
+  check((await page.locator("#nokeys").count()) === 1, "Sitio: arranca sin claves");
+  await page.fill("#keyname", "La web nueva");
+  await page.click("#newkey button[type=submit]");
+  await page.waitForSelector("text=está creada");
+  const apiKey = await page.inputValue("#newkeyvalue");
+  check(/^rx_[A-Za-z0-9_-]{32}$/.test(apiKey) && (await page.locator(".api-keys li").count()) === 1, "crear una clave: se ve entera una sola vez y queda en la lista");
+  const apiList = await fetch(`${BASE}/api/v1/articles`, { headers: { authorization: `Bearer ${apiKey}` } });
+  const apiData = await apiList.json();
+  check(apiList.status === 200 && apiData.total === 1 && apiData.items[0].title === "Corte de luz el martes en barrio Sur, de 8 a 12", "con la clave, la API devuelve las notas publicadas");
+  await shot(page, "12-sitio-api");
+  await page.reload();
+  await page.waitForSelector(".api-keys li");
+  check(await page.locator("#newkeybox").isHidden(), "al volver, la clave entera ya no se muestra");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.click("[data-revoke]");
+  await page.waitForSelector("text=quedó borrada");
+  check((await fetch(`${BASE}/api/v1/articles`, { headers: { authorization: `Bearer ${apiKey}` } })).status === 401, "borrar la clave corta el acceso");
 
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);

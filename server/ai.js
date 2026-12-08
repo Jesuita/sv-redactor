@@ -32,13 +32,17 @@ export function saveTool(sections) {
     input_schema: {
       type: "object",
       additionalProperties: false,
-      required: ["formato", "seccion", "volanta", "titulos", "copete", "bloques", "fotos", "falta_confirmar", "fuentes"],
+      required: ["formato", "seccion", "volanta", "titulos", "copete", "destacado", "bloques", "fotos", "falta_confirmar", "fuentes"],
       properties: {
         formato: { type: "string", enum: Object.keys(FORMATS) },
         seccion: { type: "string", enum: sections.map((section) => section.name), description: "La sección de la publicación donde va." },
         volanta: { type: "string", description: "De 1 a 4 palabras, arriba del título: el tema o el lugar." },
         titulos: { type: "array", items: { type: "string" }, description: "Tres títulos distintos, informativos, de hasta 90 letras. El primero es el que recomendás." },
         copete: { type: "string", description: "Una o dos oraciones (hasta 280 letras) con lo más importante: qué pasó, quién, cuándo, dónde." },
+        destacado: {
+          type: "string",
+          description: "Una frase del cuerpo (hasta 140 letras) para destacar en grande en el medio de la nota, como en un diario: el dato más fuerte o una cita textual del material con quién la dijo. Copiada del cuerpo, sin comillas. Vacío en un breve o si no hay una frase que lo merezca.",
+        },
         bloques: {
           type: "array",
           description: "El cuerpo. El primer bloque va sin subtítulo.",
@@ -130,6 +134,15 @@ export function materialContent(material, files = []) {
 
 const clean = (value, max) => String(value ?? "").replace(/\r/g, "").trim().slice(0, max);
 
+/** La frase destacada: una línea, sin las comillas de afuera (las pone el diseño), hasta 200 letras. */
+export const cleanHighlight = (value) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["“”«»']+|["“”«»']+$/g, "")
+    .trim()
+    .slice(0, 200);
+
 /** Lo que devolvió Claude, como nota para guardar. `photos`: los ids de las fotos del material, en orden. */
 export function articleFromDraft(input = {}, { sections = [], photos = [] } = {}) {
   const titles = (Array.isArray(input.titulos) ? input.titulos : []).map((title) => clean(title, 140)).filter(Boolean).slice(0, 5);
@@ -154,6 +167,7 @@ export function articleFromDraft(input = {}, { sections = [], photos = [] } = {}
     title: titles[0] || "",
     titleOptions: titles,
     summary: clean(input.copete, 400),
+    highlight: cleanHighlight(input.destacado),
     body: blocks.join("\n\n"),
     photos: chosen,
     toConfirm: (Array.isArray(input.falta_confirmar) ? input.falta_confirmar : []).map((text) => clean(text, 300)).filter(Boolean).slice(0, 15).map((text) => ({ text, done: false })),
@@ -238,6 +252,7 @@ export function articleAsText(article, photoCount = 0) {
     `Volanta: ${article.kicker}`,
     `Título: ${article.title}`,
     `Copete: ${article.summary}`,
+    article.highlight ? `Frase destacada: ${article.highlight}` : "",
     `Cuerpo:\n${article.body}`,
     article.photos?.length ? `Fotos elegidas: ${article.photos.map((photo, index) => `Foto ${index + 1}: ${photo.caption}`).join(" | ")}` : photoCount ? "Fotos elegidas: ninguna" : "",
     article.toConfirm?.length ? `Falta confirmar:\n${article.toConfirm.filter((item) => !item.done).map((item) => `- ${item.text}`).join("\n")}` : "",
