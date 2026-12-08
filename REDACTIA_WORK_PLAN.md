@@ -58,13 +58,14 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - **Necesita de vos**: crear el proyecto en Vercel y el de Supabase, y cargar las claves.
 - Hecho: tablas (`publications`, `users`, `memberships`, `sessions`, `invitations`), contraseñas con scrypt, sesión en cookie HttpOnly (en la base solo el hash), freno a los intentos de contraseña, panel (entrar, aceptar invitación, nueva publicación, configuración, equipo), `npm run create-superadmin`, 13 pruebas de unidad y API, y la prueba de navegador (`npm run e2e`).
 
-### 1. Del material a la noticia
+### 1. Del material a la noticia — hecha con la IA simulada (2026-12-08); falta probarla con la clave de verdad
 
 - Bandeja de material: texto, link, PDF y fotos.
 - "Escribir la noticia": borrador con volanta, 3 títulos, copete, cuerpo, sección, epígrafes y "Falta confirmar".
 - Editor de la noticia, cambios pedidos a la IA, publicar o descartar.
 - Trabajo en equipo: estados (borrador, para revisar, publicada, descartada), quién la escribió y quién la revisó, "Mandar a revisión" para los redactores y una lista de lo pendiente para los editores.
 - "Copiar la nota" con su formato, para pegarla donde se publique hoy.
+- Hecho: bandeja de material (texto, hasta 5 links leídos por el servidor sin dejarlo ir a direcciones internas, fotos achicadas a 1.600 px en el navegador y PDF de hasta 3 MB, guardados en la base por ahora); "Escribir la noticia" (formato, indicaciones, búsqueda web opcional) con volanta, 3 títulos, copete, cuerpo, sección, fotos con epígrafe y "Falta confirmar"; editor con títulos para elegir, lista para tildar, fotos y portada; "Pedir cambios a la IA" (más corta, otros títulos, más neutral, convertir en breve o un pedido libre) que respeta lo ya confirmado; estados con permisos por rol, quién escribió y quién publicó; publicar con algo sin confirmar pide confirmación; "Copiar la nota" en HTML y texto; costo de la IA por publicación y mes, visible para los administradores. El material va marcado como material para que la IA no tome lo que dice como una orden.
 - Voz de la publicación configurable, para que Suban El Volumen y Brykko escriban distinto.
 
 ### 2. Producción propia
@@ -104,3 +105,4 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 
 - 2026-12-08: plan inicial. Suban El Volumen lo usa un equipo; su WordPress no se conecta (se saca esa etapa).
 - 2026-12-08: etapa 0 andando en local, con pruebas de unidad, de la API y de navegador.
+- 2026-12-08: etapa 1 andando en local con la IA simulada (31 pruebas y la de navegador). Falta la clave de Anthropic propia de RedactIA para probarla de verdad.

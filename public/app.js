@@ -3,7 +3,10 @@
  * Sin frameworks: cada pantalla arma su HTML (con todo lo que viene de afuera escapado) y engancha sus eventos.
  *
  * Direcciones: /aceptar?token=…  ·  /nueva (superadmin)  ·  /p/{publicación}/{inicio|configuracion|equipo}
+ *             /p/{publicación}/nota/{id}  ·  /p/{publicación}/material/{id}  (la redacción: public/desk.js)
  */
+
+import { renderArticle, renderDesk, renderMaterial, setHelpers } from "./desk.js";
 
 const app = document.getElementById("app");
 const state = { me: null };
@@ -68,16 +71,17 @@ async function render() {
     if (!state.me) await loadMe();
     if (!state.me) return renderLogin();
     if (url.pathname === "/nueva" && state.me.user.isSuperadmin) return await renderShell(null, "nueva");
-    const match = url.pathname.match(/^\/p\/([0-9a-f-]{36})(?:\/([a-z]+))?\/?$/);
+    const match = url.pathname.match(/^\/p\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f-]{36}))?)?\/?$/);
     const pubs = state.me.publications;
     const pub = match ? pubs.find((item) => item.id === match[1]) : null;
     if (!pub) {
       if (pubs.length) return go(`/p/${pubs[0].id}/inicio`, { replace: true });
       return await renderShell(null, "vacio");
     }
-    const tab = ["inicio", "configuracion", "equipo"].includes(match[2]) ? match[2] : "inicio";
-    if (tab !== "inicio" && pub.role !== "admin") return go(`/p/${pub.id}/inicio`, { replace: true });
-    return await renderShell(pub, tab);
+    const sub = match[3] && ["nota", "material"].includes(match[2]) ? match[3] : null;
+    const tab = sub ? match[2] : ["inicio", "configuracion", "equipo"].includes(match[2]) ? match[2] : "inicio";
+    if (["configuracion", "equipo"].includes(tab) && pub.role !== "admin") return go(`/p/${pub.id}/inicio`, { replace: true });
+    return await renderShell(pub, tab, sub);
   } catch (error) {
     app.innerHTML = `<div class="auth"><div class="auth-card"><span class="brand">Redact<b>IA</b></span><div class="notice error">${esc(error.message)}</div><button class="secondary" onclick="location.reload()">Probar de nuevo</button></div></div>`;
   }
@@ -157,13 +161,13 @@ async function renderAccept(token) {
 
 // ---------- El panel ----------
 
-function renderShell(pub, tab) {
+function renderShell(pub, tab, sub = null) {
   const { user, publications } = state.me;
   document.title = `${pub ? pub.name : "RedactIA"} · RedactIA`;
   const options = publications.map((item) => `<option value="${item.id}"${item.id === pub?.id ? " selected" : ""}>${esc(item.name)}</option>`).join("");
   const tabs = pub
-    ? [["inicio", "Inicio"], ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["equipo", "Equipo"]] : [])]
-        .map(([id, label]) => `<a href="/p/${pub.id}/${id}" data-go${id === tab ? ' aria-current="page"' : ""}>${label}</a>`)
+    ? [["inicio", "Redacción"], ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["equipo", "Equipo"]] : [])]
+        .map(([id, label]) => `<a href="/p/${pub.id}/${id}" data-go${id === tab || (id === "inicio" && sub) ? ' aria-current="page"' : ""}>${label}</a>`)
         .join("")
     : "";
   app.innerHTML = `
@@ -188,32 +192,15 @@ function renderShell(pub, tab) {
   if (tab === "vacio") return renderEmpty(main, user);
   if (tab === "configuracion") return renderPublicationForm(main, pub);
   if (tab === "equipo") return renderTeam(main, pub);
-  return renderHome(main, pub);
+  if (tab === "nota") return renderArticle(main, pub, sub);
+  if (tab === "material") return renderMaterial(main, pub, sub);
+  return renderDesk(main, pub);
 }
 
 function renderEmpty(main, user) {
   main.innerHTML = user.isSuperadmin
     ? `<div class="card empty"><h2>Todavía no hay publicaciones</h2><p class="muted">Creá la primera: un medio, un blog o cualquier sitio que publique notas.</p><a class="button primary" href="/nueva" data-go>Crear una publicación</a></div>`
     : `<div class="card empty"><h2>Todavía no estás en ninguna publicación</h2><p class="muted">Pedile a quien administra tu publicación que te invite.</p></div>`;
-}
-
-const ROLE_TEXT = {
-  redactor: "Como redactor, vas a poder cargar material y escribir borradores.",
-  editor: "Como editor, vas a poder escribir, revisar y publicar.",
-  admin: "Como administrador, además configurás la publicación y manejás el equipo.",
-};
-
-function renderHome(main, pub) {
-  const sections = pub.sections.map((section) => `<span class="chip" style="background:${esc(section.color)}">${esc(section.name)}</span>`).join("");
-  main.innerHTML = `
-    <span class="kicker">${esc(pub.zone || "Publicación")}</span>
-    <h1>${esc(pub.name)}</h1>
-    <p class="muted">${ROLE_TEXT[pub.role] || ""}</p>
-    <div class="card empty">
-      <h2>La bandeja de material llega pronto</h2>
-      <p class="muted">Acá vas a cargar lo que les pasan (un mensaje, un comunicado, un link, un PDF o fotos) y la IA va a escribir la noticia a partir de eso, sin inventar nada.</p>
-    </div>
-    <div class="card"><h3>Secciones</h3><div class="chips">${sections}</div></div>`;
 }
 
 // ---------- Configuración (y nueva publicación) ----------
@@ -420,4 +407,5 @@ async function renderTeam(main, pub) {
   );
 }
 
+setHelpers({ api, esc, go, show });
 render();

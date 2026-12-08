@@ -18,6 +18,9 @@ import {
   verifyPassword,
 } from "./auth.js";
 import { LANGUAGES, ROLES, ROLE_LABELS, can, cleanEmail, cleanName, cleanPublication } from "./publications.js";
+import { FORMATS, QUICK_CHANGES, reviseArticle, writeFromMaterial } from "./ai.js";
+import { MAX_FILES, STATUS_LABELS, canEdit, canTransition, cleanArticle, cleanUpload } from "./desk.js";
+import { cleanLinks, readLink } from "./links.js";
 
 const MAX_BODY = 1_000_000;
 const limiter = createLoginLimiter();
@@ -39,14 +42,14 @@ function send(res, status, data, headers = {}) {
   res.end(JSON.stringify(data));
 }
 
-async function readBody(req) {
+async function readBody(req, max = MAX_BODY) {
   // Solo JSON: un formulario de otro sitio no puede mandar JSON sin permiso del navegador (además de SameSite=Lax).
   if (!/^application\/json\b/i.test(String(req.headers["content-type"] || ""))) fail(415, "Se espera JSON.");
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) fail(413, "El pedido es demasiado grande.");
+    if (size > max) fail(413, "El pedido es demasiado grande.");
     chunks.push(chunk);
   }
   try {
@@ -96,7 +99,7 @@ async function startSession(res, req, user) {
 // ---------- Rutas ----------
 
 const routes = [];
-const route = (method, pattern, handler) => routes.push({ method, pattern: new RegExp(`^${pattern}$`), handler });
+const route = (method, pattern, handler, { maxBody = MAX_BODY } = {}) => routes.push({ method, pattern: new RegExp(`^${pattern}$`), handler, maxBody });
 const ID = "([0-9a-f-]{36})";
 
 route("GET", "/api/health", async () => ({ ok: true }));
@@ -243,6 +246,178 @@ route("POST", "/api/invitations/([A-Za-z0-9_-]{20,100})/accept", async ({ req, r
   return { ok: true, publicationId: invitation.publicationId };
 });
 
+
+// ---------- La redacción (etapa 1) ----------
+
+let testClient = null;
+if (process.env.AI_TEST_CLIENT === "1" && !process.env.VERCEL && !process.env.ANTHROPIC_API_KEY) {
+  testClient = (await import("./ai-test-client.js")).createTestClient;
+}
+
+/** Con qué se habla con Claude: la clave, o la IA simulada en las pruebas locales. null si no hay ninguna. */
+export const aiConfig = () => (process.env.ANTHROPIC_API_KEY ? { apiKey: process.env.ANTHROPIC_API_KEY } : testClient ? { apiKey: "test", createClient: testClient } : null);
+
+/** Corre un pedido a la IA: suma su costo a la publicación aunque falle y convierte los errores en mensajes. */
+async function runAi(publicationId, task) {
+  const config = aiConfig();
+  if (!config) fail(503, "Falta la clave de la IA (ANTHROPIC_API_KEY) en el servidor.");
+  try {
+    const result = await task(config);
+    await db.addAiUsage(publicationId, result.costUsd);
+    return result;
+  } catch (error) {
+    if (error.costUsd) await db.addAiUsage(publicationId, error.costUsd).catch(() => {});
+    if (error instanceof HttpError) throw error;
+    if (error.usage) fail(502, error.message);
+    console.error("Error de Claude:", error?.status || "", error?.message || error);
+    fail(502, "La IA no pudo escribir ahora. Probá de nuevo en un rato.");
+  }
+}
+
+const P = `/api/publications/${ID}`;
+
+async function deskContext(req, publicationId, action = "write") {
+  const user = await requireUser(req);
+  const role = await requireRole(user, publicationId, action);
+  return { user, role };
+}
+
+async function materialOr404(publicationId, materialId) {
+  const material = await db.findMaterial(publicationId, materialId);
+  if (!material) fail(404, "No encontré ese material.");
+  return material;
+}
+
+async function articleOr404(publicationId, articleId) {
+  const article = await db.findArticle(publicationId, articleId);
+  if (!article) fail(404, "No encontré esa nota.");
+  return article;
+}
+
+route("GET", `${P}/desk`, async ({ req, params }) => {
+  const { role } = await deskContext(req, params[0]);
+  const [materials, articles, usage] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0])]);
+  return { role, materials, articles, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+});
+
+route("POST", `${P}/materials`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0]);
+  const text = String(body.text || "").replace(/\r/g, "").trim().slice(0, 30_000);
+  const urls = cleanLinks(body.links);
+  if (String(body.links || "").trim() && !urls.length && !text) fail(400, "Ese link no es válido.");
+  if (!text && !urls.length && !body.withFiles) fail(400, "Pegá un texto, un link o subí un archivo.");
+  const links = await Promise.all(urls.map((url) => readLink(url)));
+  return { material: await db.createMaterial({ publicationId: params[0], text, links, createdBy: user.id }) };
+});
+
+route("GET", `${P}/materials/${ID}`, async ({ req, params }) => {
+  await deskContext(req, params[0]);
+  return { material: await materialOr404(params[0], params[1]) };
+});
+
+route("DELETE", `${P}/materials/${ID}`, async ({ req, params }) => {
+  await deskContext(req, params[0]);
+  await materialOr404(params[0], params[1]);
+  await db.setMaterialStatus(params[0], params[1], "discarded");
+  return { ok: true };
+});
+
+route(
+  "POST",
+  `${P}/materials/${ID}/files`,
+  async ({ req, params, body }) => {
+    await deskContext(req, params[0]);
+    await materialOr404(params[0], params[1]);
+    const file = cleanUpload(body);
+    if (file.error) fail(400, file.error);
+    if ((await db.countMaterialFiles(params[1])).n >= MAX_FILES) fail(400, `Un material puede tener hasta ${MAX_FILES} archivos.`);
+    return { file: await db.addMaterialFile({ materialId: params[1], publicationId: params[0], ...file }) };
+  },
+  { maxBody: 4_400_000 }
+);
+
+route("DELETE", `${P}/materials/${ID}/files/${ID}`, async ({ req, params }) => {
+  await deskContext(req, params[0]);
+  await db.deleteMaterialFile(params[0], params[1], params[2]);
+  return { ok: true };
+});
+
+route("POST", `${P}/materials/${ID}/write`, async ({ req, params, body }) => {
+  const { user } = await deskContext(req, params[0]);
+  const [publication, material] = await Promise.all([db.findPublication(params[0]), materialOr404(params[0], params[1])]);
+  if (material.status === "discarded") fail(409, "Ese material está descartado.");
+  const files = await db.materialFilesWithData(material.id);
+  if (!material.text && !material.links.some((link) => link.text) && !files.length) fail(400, "El material está vacío: no hay texto, ni un link que se pudiera leer, ni archivos.");
+  const format = FORMATS[body.format] ? body.format : "";
+  const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files, format, request: body.request, search: Boolean(body.search) }));
+  const article = await db.createArticle(params[0], {
+    ...result.article,
+    materialId: material.id,
+    authorId: user.id,
+    ai: { model: result.model, costUsd: result.costUsd, ...result.usage, at: new Date().toISOString() },
+  });
+  await db.setMaterialStatus(params[0], material.id, "used");
+  return { article };
+});
+
+route("GET", `${P}/articles/${ID}`, async ({ req, params }) => {
+  const { role, user } = await deskContext(req, params[0]);
+  const article = await articleOr404(params[0], params[1]);
+  const material = article.materialId ? await db.findMaterial(params[0], article.materialId) : null;
+  const statuses = Object.keys(STATUS_LABELS).filter((to) => canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id }));
+  return { article, material, canEdit: canEdit(role, article.status), statuses };
+});
+
+route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
+  const { role } = await deskContext(req, params[0]);
+  const current = await articleOr404(params[0], params[1]);
+  if (!canEdit(role, current.status)) fail(403, current.status === "published" ? "Una nota publicada solo la cambia un editor." : "Esta nota no se puede cambiar.");
+  const [publication, material] = await Promise.all([db.findPublication(params[0]), current.materialId ? db.findMaterial(params[0], current.materialId) : null]);
+  const photoIds = (material?.files || []).filter((file) => file.mime.startsWith("image/")).map((file) => file.id);
+  const { article, error } = cleanArticle(body, current, { sections: publication.sections, photoIds });
+  if (error) fail(400, error);
+  return { article: await db.updateArticle(params[0], current.id, article) };
+});
+
+route("POST", `${P}/articles/${ID}/status`, async ({ req, params, body }) => {
+  const { role, user } = await deskContext(req, params[0]);
+  const article = await articleOr404(params[0], params[1]);
+  const to = String(body.status || "");
+  if (!STATUS_LABELS[to]) fail(400, "Ese estado no existe.");
+  if (!canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id })) fail(403, "Tu rol no permite ese cambio.");
+  return { article: await db.setArticleStatus(params[0], article.id, to, user.id) };
+});
+
+route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
+  const { role } = await deskContext(req, params[0]);
+  const current = await articleOr404(params[0], params[1]);
+  if (!canEdit(role, current.status)) fail(403, "Tu rol no permite cambiar esta nota.");
+  const instruction = QUICK_CHANGES[body.quick] || String(body.instruction || "").trim().slice(0, 1000);
+  if (!instruction) fail(400, "Escribí qué cambio querés.");
+  const publication = await db.findPublication(params[0]);
+  const material = current.materialId ? await db.findMaterial(params[0], current.materialId) : null;
+  const files = material ? await db.materialFilesWithData(material.id) : [];
+  const result = await runAi(params[0], (config) => reviseArticle({ ...config, publication, article: current, material, files, instruction }));
+  const ai = { ...(current.ai || {}), revisions: (current.ai?.revisions || 0) + 1, costUsd: Number(((current.ai?.costUsd || 0) + result.costUsd).toFixed(4)) };
+  return { article: await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai }) };
+});
+
+route("GET", `/api/files/${ID}`, async ({ req, params }) => {
+  const user = await requireUser(req);
+  const file = await db.findFile(params[0]);
+  if (!file || !(await db.roleIn(user, file.publication_id))) fail(404, "No encontré ese archivo.");
+  return {
+    raw: file.data,
+    headers: {
+      "content-type": file.mime,
+      "content-length": file.data.length,
+      "cache-control": "private, max-age=86400",
+      "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(file.name || "archivo")}`,
+      "x-content-type-options": "nosniff",
+    },
+  };
+});
+
 export async function handleRequest(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const method = req.method || "GET";
@@ -252,9 +427,13 @@ export async function handleRequest(req, res) {
   if (!found) return send(res, 405, { error: "Método no permitido." });
   try {
     await db.ensureSchema();
-    const body = ["POST", "PUT", "PATCH"].includes(method) ? await readBody(req) : {};
+    const body = ["POST", "PUT", "PATCH"].includes(method) ? await readBody(req, found.maxBody) : {};
     const params = url.pathname.match(found.pattern).slice(1);
     const result = await found.handler({ req, res, url, body, params });
+    if (result?.raw) {
+      res.writeHead(200, result.headers);
+      return res.end(result.raw);
+    }
     send(res, 200, result);
   } catch (error) {
     if (error instanceof HttpError) return send(res, error.status, { error: error.message });

@@ -10,12 +10,13 @@ Una redacción con IA para cualquier medio o empresa que publique contenido. El 
    ```powershell
    $env:REDACTIA_PASSWORD = "una-clave-larga"; npm run create-superadmin -- tu@email.com "Tu nombre"
    ```
-4. `npm run dev` y abrir http://127.0.0.1:3020
+4. Poner `ANTHROPIC_API_KEY` en `.env` (la clave propia de RedactIA). Sin clave, con `AI_TEST_CLIENT=1` escribe una IA simulada que no gasta.
+5. `npm run dev` y abrir http://127.0.0.1:3020
 
 ## Pruebas
 
 - `npm test`: unidades y la API de punta a punta (esquema `redactia_test`, solo con una base local).
-- `npm run e2e`: Chrome de verdad recorriendo el panel (esquema `redactia_e2e`). Deja capturas en `e2e/out/`.
+- `npm run e2e`: Chrome de verdad recorriendo el panel y la redacción con la IA simulada (esquema `redactia_e2e`). Deja capturas en `e2e/out/`.
 
 ## Producción
 

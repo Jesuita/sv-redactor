@@ -111,6 +111,75 @@ async function createTables() {
     )
   `);
   await db.query("create index if not exists idx_invitations_publication on invitations(publication_id, created_at desc)");
+  await createDeskTables(db);
+}
+
+/**
+ * La redacción (etapa 1): el material que llega, sus archivos, las notas y lo que gasta la IA por publicación y mes.
+ * Los archivos van en la base por ahora (hasta 3 MB cada uno); cuando pesen, se pasan a un almacenamiento aparte.
+ */
+async function createDeskTables(db) {
+  await db.query(`
+    create table if not exists materials (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      text text not null default '',
+      links jsonb not null default '[]'::jsonb,
+      status text not null default 'new' check (status in ('new', 'used', 'discarded')),
+      created_by uuid references users(id) on delete set null,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await db.query("create index if not exists idx_materials_publication on materials(publication_id, status, created_at desc)");
+  await db.query(`
+    create table if not exists material_files (
+      id uuid primary key default gen_random_uuid(),
+      material_id uuid not null references materials(id) on delete cascade,
+      publication_id uuid not null references publications(id) on delete cascade,
+      name text not null default '',
+      mime text not null,
+      size integer not null,
+      width integer,
+      height integer,
+      data bytea not null,
+      created_at timestamptz not null default now()
+    )
+  `);
+  await db.query("create index if not exists idx_material_files_material on material_files(material_id, created_at)");
+  await db.query(`
+    create table if not exists articles (
+      id uuid primary key default gen_random_uuid(),
+      publication_id uuid not null references publications(id) on delete cascade,
+      material_id uuid references materials(id) on delete set null,
+      status text not null default 'draft' check (status in ('draft', 'review', 'published', 'discarded')),
+      format text not null default 'noticia',
+      section text not null default '',
+      kicker text not null default '',
+      title text not null default '',
+      title_options jsonb not null default '[]'::jsonb,
+      summary text not null default '',
+      body text not null default '',
+      photos jsonb not null default '[]'::jsonb,
+      to_confirm jsonb not null default '[]'::jsonb,
+      sources jsonb not null default '[]'::jsonb,
+      ai jsonb,
+      author_id uuid references users(id) on delete set null,
+      reviewer_id uuid references users(id) on delete set null,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      published_at timestamptz
+    )
+  `);
+  await db.query("create index if not exists idx_articles_publication on articles(publication_id, status, updated_at desc)");
+  await db.query(`
+    create table if not exists ai_usage (
+      publication_id uuid not null references publications(id) on delete cascade,
+      month text not null,
+      requests integer not null default 0,
+      cost_usd numeric(10, 4) not null default 0,
+      primary key (publication_id, month)
+    )
+  `);
 }
 
 // ---------- Publicaciones ----------
@@ -318,3 +387,213 @@ export async function markInvitationAccepted(tokenHash) {
 }
 
 export const isUuid = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ""));
+
+// ---------- Material ----------
+
+const MATERIAL_COLUMNS = `m.id::text, m.publication_id::text, m.text, m.links, m.status, m.created_at, m.created_by::text, coalesce(u.name, '') as author,
+  (select coalesce(json_agg(json_build_object('id', f.id::text, 'name', f.name, 'mime', f.mime, 'size', f.size, 'width', f.width, 'height', f.height) order by f.created_at), '[]'::json)
+     from material_files f where f.material_id = m.id) as files`;
+
+const toMaterial = (row) =>
+  row && { id: row.id, publicationId: row.publication_id, text: row.text, links: row.links || [], status: row.status, createdAt: row.created_at, createdBy: row.created_by, author: row.author, files: row.files || [] };
+
+export async function createMaterial({ publicationId, text, links, createdBy }) {
+  const { rows } = await query("insert into materials (publication_id, text, links, created_by) values ($1, $2, $3::jsonb, $4) returning id::text", [publicationId, text, JSON.stringify(links), createdBy]);
+  return findMaterial(publicationId, rows[0].id);
+}
+
+export async function findMaterial(publicationId, id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query(`select ${MATERIAL_COLUMNS} from materials m left join users u on u.id = m.created_by where m.publication_id = $1 and m.id = $2`, [publicationId, id]);
+  return toMaterial(rows[0]);
+}
+
+export async function listMaterials(publicationId, { status = "new", limit = 50 } = {}) {
+  const { rows } = await query(
+    `select ${MATERIAL_COLUMNS} from materials m left join users u on u.id = m.created_by
+      where m.publication_id = $1 and m.status = $2 order by m.created_at desc limit $3`,
+    [publicationId, status, limit]
+  );
+  return rows.map(toMaterial);
+}
+
+export async function setMaterialStatus(publicationId, id, status) {
+  await query("update materials set status = $3 where publication_id = $1 and id = $2", [publicationId, id, status]);
+}
+
+export async function addMaterialFile({ materialId, publicationId, name, mime, data, width = null, height = null }) {
+  const { rows } = await query(
+    `insert into material_files (material_id, publication_id, name, mime, size, width, height, data)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id::text, name, mime, size, width, height`,
+    [materialId, publicationId, name, mime, data.length, width, height, data]
+  );
+  return rows[0];
+}
+
+export async function countMaterialFiles(materialId) {
+  const { rows } = await query("select count(*)::int as n, coalesce(sum(size), 0)::int as bytes from material_files where material_id = $1", [materialId]);
+  return rows[0];
+}
+
+export async function deleteMaterialFile(publicationId, materialId, fileId) {
+  if (!isUuid(fileId)) return;
+  await query("delete from material_files where publication_id = $1 and material_id = $2 and id = $3", [publicationId, materialId, fileId]);
+}
+
+/** Los archivos de un material con su contenido (para la IA). */
+export async function materialFilesWithData(materialId) {
+  const { rows } = await query("select id::text, name, mime, data from material_files where material_id = $1 order by created_at", [materialId]);
+  return rows;
+}
+
+/** Un archivo con su contenido, solo si es de esa publicación. */
+export async function findFile(fileId) {
+  if (!isUuid(fileId)) return null;
+  const { rows } = await query("select id::text, publication_id::text, name, mime, data from material_files where id = $1", [fileId]);
+  return rows[0] || null;
+}
+
+// ---------- Notas ----------
+
+const ARTICLE_COLUMNS = `a.id::text, a.publication_id::text, a.material_id::text, a.status, a.format, a.section, a.kicker, a.title, a.title_options,
+  a.summary, a.body, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at,
+  coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer`;
+
+const ARTICLE_JOINS = "from articles a left join users au on au.id = a.author_id left join users re on re.id = a.reviewer_id";
+
+const toArticle = (row) =>
+  row && {
+    id: row.id,
+    publicationId: row.publication_id,
+    materialId: row.material_id,
+    status: row.status,
+    format: row.format,
+    section: row.section,
+    kicker: row.kicker,
+    title: row.title,
+    titleOptions: row.title_options || [],
+    summary: row.summary,
+    body: row.body,
+    photos: row.photos || [],
+    toConfirm: row.to_confirm || [],
+    sources: row.sources || [],
+    ai: row.ai,
+    authorId: row.author_id,
+    reviewerId: row.reviewer_id,
+    author: row.author,
+    reviewer: row.reviewer,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    publishedAt: row.published_at,
+  };
+
+export async function createArticle(publicationId, article) {
+  const { rows } = await query(
+    `insert into articles (publication_id, material_id, status, format, section, kicker, title, title_options, summary, body, photos, to_confirm, sources, ai, author_id)
+     values ($1, $2, 'draft', $3, $4, $5, $6, $7::jsonb, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14) returning id::text`,
+    [
+      publicationId,
+      article.materialId || null,
+      article.format,
+      article.section,
+      article.kicker,
+      article.title,
+      JSON.stringify(article.titleOptions || []),
+      article.summary,
+      article.body,
+      JSON.stringify(article.photos || []),
+      JSON.stringify(article.toConfirm || []),
+      JSON.stringify(article.sources || []),
+      article.ai ? JSON.stringify(article.ai) : null,
+      article.authorId || null,
+    ]
+  );
+  return findArticle(publicationId, rows[0].id);
+}
+
+export async function findArticle(publicationId, id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query(`select ${ARTICLE_COLUMNS} ${ARTICLE_JOINS} where a.publication_id = $1 and a.id = $2`, [publicationId, id]);
+  return toArticle(rows[0]);
+}
+
+/** Las notas de la publicación (sin las descartadas), las últimas primero. Sin el cuerpo, para las listas. */
+export async function listArticles(publicationId, { limit = 150 } = {}) {
+  const { rows } = await query(
+    `select a.id::text, a.status, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at,
+            coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer
+       ${ARTICLE_JOINS}
+      where a.publication_id = $1 and a.status <> 'discarded'
+      order by coalesce(a.published_at, a.updated_at) desc limit $2`,
+    [publicationId, limit]
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    format: row.format,
+    section: row.section,
+    kicker: row.kicker,
+    title: row.title,
+    summary: row.summary,
+    cover: row.photos?.[0]?.fileId || null,
+    pending: (row.to_confirm || []).filter((item) => !item.done).length,
+    author: row.author,
+    reviewer: row.reviewer,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    publishedAt: row.published_at,
+  }));
+}
+
+export async function updateArticle(publicationId, id, article) {
+  await query(
+    `update articles set format = $3, section = $4, kicker = $5, title = $6, title_options = $7::jsonb, summary = $8, body = $9,
+       photos = $10::jsonb, to_confirm = $11::jsonb, sources = $12::jsonb, ai = coalesce($13::jsonb, ai), updated_at = now()
+     where publication_id = $1 and id = $2`,
+    [
+      publicationId,
+      id,
+      article.format,
+      article.section,
+      article.kicker,
+      article.title,
+      JSON.stringify(article.titleOptions || []),
+      article.summary,
+      article.body,
+      JSON.stringify(article.photos || []),
+      JSON.stringify(article.toConfirm || []),
+      JSON.stringify(article.sources || []),
+      article.ai ? JSON.stringify(article.ai) : null,
+    ]
+  );
+  return findArticle(publicationId, id);
+}
+
+/** Cambia el estado. Publicar anota quién la revisó y cuándo; volver a borrador lo deja anotado igual. */
+export async function setArticleStatus(publicationId, id, status, userId) {
+  await query(
+    `update articles set status = $3, updated_at = now(),
+       reviewer_id = case when $3 = 'published' then $4::uuid else reviewer_id end,
+       published_at = case when $3 = 'published' then coalesce(published_at, now()) when $3 = 'draft' then null else published_at end
+     where publication_id = $1 and id = $2`,
+    [publicationId, id, status, userId]
+  );
+  return findArticle(publicationId, id);
+}
+
+// ---------- Costos de la IA ----------
+
+export const usageMonth = (now = new Date()) => now.toISOString().slice(0, 7);
+
+export async function addAiUsage(publicationId, costUsd, now = new Date()) {
+  await query(
+    `insert into ai_usage (publication_id, month, requests, cost_usd) values ($1, $2, 1, $3)
+     on conflict (publication_id, month) do update set requests = ai_usage.requests + 1, cost_usd = ai_usage.cost_usd + excluded.cost_usd`,
+    [publicationId, usageMonth(now), Number(costUsd) || 0]
+  );
+}
+
+export async function aiUsage(publicationId, now = new Date()) {
+  const { rows } = await query("select requests, cost_usd::float as cost from ai_usage where publication_id = $1 and month = $2", [publicationId, usageMonth(now)]);
+  return { month: usageMonth(now), requests: rows[0]?.requests || 0, costUsd: Number((rows[0]?.cost || 0).toFixed(2)) };
+}

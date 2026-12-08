@@ -1,6 +1,7 @@
 /**
- * Prueba de navegador del panel (etapa 0): Chrome de verdad contra un servidor local con su propio esquema
- * (redactia_e2e), que se borra y se arma de nuevo en cada corrida. Nunca contra una base de afuera.
+ * Prueba de navegador del panel (etapas 0 y 1): Chrome de verdad contra un servidor local con su propio esquema
+ * (redactia_e2e), que se borra y se arma de nuevo en cada corrida, y con la IA simulada (server/ai-test-client.js).
+ * Nunca contra una base de afuera ni contra la IA de verdad.
  *
  *   npm run e2e            (E2E_HEADED=1 para ver el navegador)
  *
@@ -39,7 +40,7 @@ await db.getPool().query(`drop schema if exists ${SCHEMA} cascade`);
 await db.ensureSchema();
 await db.createUser({ email: "super@redactia.test", name: "Súper", passwordHash: await hashPassword("clave-super-123"), isSuperadmin: true });
 
-const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, ["server/dev.js"], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATABASE_SCHEMA: SCHEMA, PUBLIC_ORIGIN: BASE, AI_TEST_CLIENT: "1", ANTHROPIC_API_KEY: "" }, stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (chunk) => String(chunk).includes("RedactIA en") && resolve());
   server.on("exit", (code) => reject(new Error(`El servidor se cerró (${code}).`)));
@@ -112,10 +113,10 @@ try {
   await page.reload();
   check((await page.inputValue("#voice")) === "Directa, cercana y sin solemnidad.", "lo guardado sigue después de recargar");
 
-  // Inicio muestra las secciones.
-  await page.click(".tabs >> text=Inicio");
-  await page.waitForSelector("h1:has-text('Diario del Valle')");
-  check((await page.locator(".chip").count()) === 8, "inicio: muestra las 8 secciones");
+  // La redacción, vacía.
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector("h2:has-text('Nuevo material')");
+  check((await page.textContent("main")).includes("Nada para revisar."), "redacción: arranca vacía");
 
   // Invitar a una redactora.
   await page.click(".tabs >> text=Equipo");
@@ -148,24 +149,117 @@ try {
   await carla.fill("#password", "clave-carla-1234");
   await carla.click("button[type=submit]");
   await carla.waitForSelector("h1:has-text('Diario del Valle')");
-  check((await carla.textContent("main")).includes("Como redactor"), "Carla entra como redactora");
+  check((await carla.locator("h2:has-text('Nuevo material')").count()) === 1, "Carla entra a la redacción");
   check((await carla.locator(".tabs a").count()) === 1, "una redactora no ve Configuración ni Equipo");
-  await carla.goto(carla.url().replace("/inicio", "/equipo"));
+  check((await carla.locator(".usage").count()) === 0, "una redactora no ve los costos de la IA");
+  const deskUrl = carla.url();
+  await carla.goto(deskUrl.replace("/inicio", "/equipo"));
   await carla.waitForURL(/\/inicio$/);
-  check(true, "entrar a /equipo a mano la devuelve a Inicio");
-  await shot(carla, "05-inicio-redactora-celular");
+  check(true, "entrar a /equipo a mano la devuelve a la redacción");
+
+  // Carla carga material con una foto y un PDF, y la IA escribe la noticia.
+  await carla.waitForSelector("#material");
+  const photo = await page.screenshot({ type: "jpeg", quality: 70 });
+  await carla.fill("#mtext", "Corte de luz el martes en barrio Sur\nLo informó la cooperativa: de 8 a 12.");
+  await carla.setInputFiles("#mfiles", [
+    { name: "cuadrilla.jpg", mimeType: "image/jpeg", buffer: photo },
+    { name: "gacetilla.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF") },
+  ]);
+  check((await carla.locator(".file-pill").count()) === 2, "los archivos elegidos se ven antes de mandar");
+  await shot(carla, "05-material-celular");
+  await carla.click("[data-write]");
+  check((await carla.getAttribute("[data-write]", "aria-busy")) === "true", "Escribir la noticia gira mientras trabaja");
+  const writing = await carla.waitForSelector("#writing:not([hidden]), #msg.error", { timeout: 15000 }).catch(async (error) => {
+    await shot(carla, "debug-writing");
+    console.log("URL:", carla.url(), "| main:", (await carla.textContent("main")).slice(0, 300).replace(/\s+/g, " "));
+    throw error;
+  });
+  check((await writing.getAttribute("id")) === "writing", `avisa que la IA está escribiendo ${await carla.textContent("#msg").catch(() => "")}`);
+  await carla.waitForURL(/\/nota\/[0-9a-f-]{36}$/, { timeout: 30000 });
+  await carla.waitForSelector("#title");
+  check((await carla.inputValue("#title")).includes("Corte de luz el martes en barrio Sur"), "la nota sale del material");
+  check((await carla.textContent(".status")) === "Borrador", "la nota nueva es un borrador");
+  check((await carla.locator("#checklist li").count()) === 2, "trae lo que falta confirmar");
+  check((await carla.locator(".photo.on").count()) === 1 && (await carla.locator(".badge:has-text('Portada')").count()) === 1, "la foto del material quedó como portada");
+  check((await carla.locator("[data-status=published]").count()) === 0, "una redactora no puede publicar");
+  await shot(carla, "06-nota-celular");
+
+  // Corrige, confirma un dato y la manda a revisión.
+  await carla.fill("#title", "Corte de luz el martes en barrio Sur, de 8 a 12");
+  await carla.locator("#checklist input").first().check();
+  await carla.locator(".photo [data-caption]").first().fill("La cuadrilla de la cooperativa.");
+  await carla.click("#save");
+  await carla.waitForSelector("text=la nota quedó guardada");
+  check((await carla.inputValue("#title")) === "Corte de luz el martes en barrio Sur, de 8 a 12", "guardar la nota");
+  check((await carla.locator("#checklist input:checked").count()) === 1, "lo confirmado queda tildado");
+  await carla.click("[data-status=review]");
+  await carla.waitForSelector(".status:has-text('Para revisar')");
+  check(true, "mandar a revisión");
+  const noteUrl = carla.url();
+
+  // Material para después, y descartarlo.
+  await carla.goto(deskUrl);
+  await carla.waitForSelector("#material");
+  await carla.fill("#mtext", "Rumor: cierra la panadería de la esquina");
+  await carla.click("[data-save]");
+  await carla.waitForSelector("text=quedó guardado para después");
+  check((await carla.locator(".list-card:has-text('Material sin usar') .items li").count()) === 1, "el material guardado espera en la bandeja");
+  await carla.click("text=Rumor: cierra la panadería");
+  await carla.waitForSelector("#write");
+  carla.once("dialog", (dialog) => dialog.accept());
+  await carla.click("#discard");
+  await carla.waitForSelector("#material");
+  check((await carla.locator(".list-card:has-text('Material sin usar') .items li").count()) === 0, "descartar material");
+
+  // El editor (el superadmin) la revisa: pide otros títulos y la publica.
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector(".list-card:has-text('Para revisar') .items li");
+  check((await page.textContent(".usage")).includes("1 pedido"), "el administrador ve lo que gastó la IA");
+  await page.click(".list-card:has-text('Para revisar') .items a");
+  await page.waitForSelector("#revise");
+  await page.click("[data-quick=titulos]");
+  await page.waitForSelector("text=la IA hizo el cambio", { timeout: 30000 });
+  check((await page.inputValue("#title")).startsWith("Otro título"), "la IA propone otros títulos");
+  check((await page.locator(".title-options .option:has-text('de 8 a 12')").count()) === 1, "el título anterior queda para elegir");
+  await page.click(".title-options .option:has-text('de 8 a 12')");
+  check((await page.inputValue("#title")) === "Corte de luz el martes en barrio Sur, de 8 a 12", "elegir otro título con un toque");
+  check((await page.locator("#checklist input:checked").count()) === 1, "lo confirmado sigue confirmado después de la IA");
+  await page.fill("#newconfirm", "Chequear el horario con la cooperativa.");
+  await page.click("#addconfirm");
+  check((await page.locator("#checklist input:not(:checked)").count()) === 1, "agregar algo para confirmar");
+  let asked = "";
+  page.once("dialog", (dialog) => ((asked = dialog.message()), dialog.accept()));
+  await page.click("[data-status=published]");
+  await page.waitForSelector(".status:has-text('Publicada')");
+  check(/sin confirmar/.test(asked), "publicar con datos sin confirmar pide confirmación");
+  check((await page.inputValue("#title")) === "Corte de luz el martes en barrio Sur, de 8 a 12" && (await page.locator("#checklist li").count()) === 2, "publicar guarda los cambios pendientes");
+  await page.click("#copy");
+  await page.waitForSelector("#copy:has-text('¡Copiada!')");
+  const copiedNote = await page.evaluate(() => navigator.clipboard.readText());
+  check(copiedNote.includes("Corte de luz el martes en barrio Sur, de 8 a 12") && copiedNote.includes("Qué se sabe"), "copiar la nota");
+  await shot(page, "07-nota-publicada");
+  await page.click(".tabs >> text=Redacción");
+  await page.waitForSelector(".list-card:has-text('Publicadas') .items li");
+  check((await page.textContent(".list-card:has-text('Publicadas')")).includes("publicó Súper"), "la lista dice quién publicó");
+  check((await page.textContent(".usage")).includes("2 pedidos"), "cada pedido a la IA se cuenta");
+  await shot(page, "08-redaccion");
+
+  // Publicada: la redactora ya no la puede cambiar.
+  await carla.goto(noteUrl);
+  await carla.waitForSelector(".status:has-text('Publicada')");
+  check((await carla.locator("#save").count()) === 0 && (await carla.locator("#title").isDisabled()), "una nota publicada no la cambia una redactora");
 
   // El administrador la ve en el equipo y la pasa a editora.
-  await page.reload();
+  await page.click(".tabs >> text=Equipo");
   await page.waitForSelector("tr[data-user]");
   check((await page.locator("tr[data-user]").count()) === 1, "Carla aparece en el equipo");
   check((await page.locator("text=Invitaciones sin aceptar").count()) === 0, "la invitación aceptada sale de la lista");
   await page.selectOption("tr[data-user] select[data-role]", "editor");
   await page.waitForSelector(".notice.ok");
   check((await page.textContent(".notice.ok")).includes("cambió el rol"), "cambiar el rol: confirma");
-  await carla.reload();
-  await carla.waitForSelector("h1");
-  check((await carla.textContent("main")).includes("Como editor"), "Carla ya es editora");
+  await carla.goto(noteUrl);
+  await carla.waitForSelector(".status:has-text('Publicada')");
+  check((await carla.locator("[data-status=draft]:has-text('Despublicar')").count()) === 1 && (await carla.locator("#save").count()) === 1, "Carla ya es editora: puede cambiar y despublicar");
 
   // Sacarla del equipo.
   page.once("dialog", (dialog) => dialog.accept());

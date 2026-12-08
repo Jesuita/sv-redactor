@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "node --env-file-if-exists=.env server/dev.js",
     "test": "node --env-file-if-exists=.env --test --test-concurrency=1 \"server/**/*.test.js\"",
@@ -11,6 +13,7 @@
     "create-superadmin": "node --env-file-if-exists=.env scripts/create-superadmin.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.135.0",
     "pg": "^8.16.3"
   },
   "devDependencies": {
