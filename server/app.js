@@ -113,7 +113,8 @@ route("GET", "/api/health", async () => {
     return { ok: true, database: "ok", ai: Boolean(aiConfig()) };
   } catch (error) {
     // Los errores de código (no de conexión) no llevan datos de la base: su mensaje dice qué faltó.
-    const code = /DATABASE_URL/.test(error.message) ? "sin DATABASE_URL" : error instanceof ReferenceError || error instanceof TypeError ? `${error.name}: ${error.message}`.slice(0, 160) : String(error.code || error.errno || error.name || "error").slice(0, 40);
+    const code = /DATABASE_URL/.test(error.message) ? "sin DATABASE_URL" : error instanceof ReferenceError || error instanceof TypeError ? `${error.name}: ${error.message} @ ${(String(error.stack).split("
+")[1] || "").replace(/.*[\/]/, "").trim()}`.slice(0, 200) : String(error.code || error.errno || error.name || "error").slice(0, 40);
     return { ok: false, database: code, ai: Boolean(aiConfig()) };
   }
 });

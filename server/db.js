@@ -17,12 +17,14 @@ export function schemaName(env = process.env) {
 }
 
 /** La conexión. `options` sirve para las pruebas (otra base u otro esquema). */
-export function getPool({ url = process.env.DATABASE_URL, schema = schemaName() } = {}) {
+export function getPool(settings = {}) {
   if (pool) return pool;
-  if (!url) throw new Error("Falta DATABASE_URL.");
-  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+  const connectionString = settings.url || process.env.DATABASE_URL;
+  const schema = settings.schema ?? schemaName();
+  if (!connectionString) throw new Error("Falta DATABASE_URL.");
+  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(connectionString);
   pool = new pg.Pool({
-    connectionString: url,
+    connectionString,
     max: Number(process.env.DATABASE_POOL_MAX) || (local ? 5 : 3),
     ssl: local ? false : { rejectUnauthorized: false },
     // El esquema propio (en local) se fija al conectar: todas las consultas lo usan sin nombrarlo.
