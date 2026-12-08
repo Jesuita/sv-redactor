@@ -81,7 +81,7 @@ export function cleanDomain(value) {
  * Devuelve { publication } o { error }.
  */
 export function cleanPublication(input = {}, current = null) {
-  const base = current || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: DEFAULT_SECTIONS, inNetwork: false };
+  const base = current || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: DEFAULT_SECTIONS, inNetwork: false, defaultFormat: "" };
   const pick = (key, clean) => (input[key] === undefined ? base[key] : clean(input[key]));
   const name = pick("name", (value) => line(value, 80));
   if (!name) return { error: "La publicación necesita un nombre." };
@@ -105,6 +105,8 @@ export function cleanPublication(input = {}, current = null) {
       styleRules: pick("styleRules", (value) => text(value, 3000)),
       sections,
       inNetwork: Boolean(pick("inNetwork", (value) => value === true)),
+      // El formato con el que la IA escribe si nadie elige otro ("" = que elija según el material).
+      defaultFormat: pick("defaultFormat", (value) => (["breve", "noticia", "nota"].includes(value) ? value : "")) || "",
     },
   };
 }

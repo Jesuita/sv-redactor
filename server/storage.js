@@ -35,17 +35,44 @@ const signed = (params, config) => {
   return form;
 };
 
-/** Sube una foto: { url, publicId }. Tira error si Cloudinary no la toma. */
-export async function uploadPhoto({ publicationId, data, mime }, { env = process.env, fetchImpl = fetch, now = Date.now() } = {}) {
+/**
+ * Sube una foto: { url, publicId, bytes, format, width, height }. Con `link` (https), Cloudinary la baja de ahí y los
+ * bytes no pasan por el servidor. Tira error si Cloudinary no la toma.
+ */
+export async function uploadPhoto({ publicationId, data, mime, link = "" }, { env = process.env, fetchImpl = fetch, now = Date.now() } = {}) {
   const config = cloudinaryConfig(env);
   if (!config) throw new Error("Falta CLOUDINARY_URL.");
   const params = { folder: `redactia/${publicationId}`, public_id: randomBytes(12).toString("hex"), timestamp: Math.floor(now / 1000) };
   const form = signed(params, config);
-  form.append("file", `data:${mime};base64,${Buffer.from(data).toString("base64")}`);
+  form.append("file", link || `data:${mime};base64,${Buffer.from(data).toString("base64")}`);
   const response = await fetchImpl(`https://api.cloudinary.com/v1_1/${config.cloudName}/image/upload`, { method: "POST", body: form, signal: AbortSignal.timeout(30_000) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.secure_url) throw new Error(`Cloudinary no guardó la foto${result.error?.message ? `: ${result.error.message}` : ""}.`);
-  return { url: result.secure_url, publicId: result.public_id };
+  return { url: result.secure_url, publicId: result.public_id, bytes: result.bytes || 0, format: result.format || "", width: result.width || null, height: result.height || null };
+}
+
+// Unsplash pide mostrar sus fotos desde sus servidores (no copiarlas): quedan como link.
+const HOTLINK_ONLY = /^https:\/\/images\.unsplash\.com\//;
+const MAX_REMOTE = 8_000_000;
+
+/**
+ * Una foto que está en otro sitio (al importar notas): a Cloudinary si está configurado (la baja Cloudinary), o a la
+ * base. Las de Unsplash quedan como link. Devuelve lo que se guarda: { mime, data, size, width, height, storageUrl, storageId }.
+ */
+export async function remotePhoto(publicationId, link, { env = process.env, fetchImpl = fetch } = {}) {
+  if (!/^https:\/\//.test(link)) throw new Error("La foto no tiene un link https.");
+  if (HOTLINK_ONLY.test(link)) return { mime: "image/jpeg", data: null, size: 0, storageUrl: link, storageId: "" };
+  if (cloudinaryConfig(env)) {
+    const result = await uploadPhoto({ publicationId, link }, { env, fetchImpl });
+    const format = result.format === "jpg" ? "jpeg" : result.format || "jpeg";
+    return { mime: `image/${format}`, data: null, size: result.bytes, width: result.width, height: result.height, storageUrl: result.url, storageId: result.publicId };
+  }
+  const response = await fetchImpl(link, { signal: AbortSignal.timeout(20_000) });
+  const mime = String(response.headers.get("content-type") || "").split(";")[0].trim();
+  if (!response.ok || !/^image\/(jpeg|png|webp)$/.test(mime)) throw new Error("El link no es una foto.");
+  const data = Buffer.from(await response.arrayBuffer());
+  if (data.length > MAX_REMOTE) throw new Error("La foto pesa demasiado.");
+  return { mime, data, size: data.length, storageUrl: "", storageId: "" };
 }
 
 /** Borra una foto de Cloudinary. No tira error: si falla, queda una foto suelta en la cuenta. */

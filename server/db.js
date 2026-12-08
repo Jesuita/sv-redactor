@@ -237,6 +237,12 @@ async function createDeskTables(db) {
   await db.query("alter table articles add column if not exists social jsonb");
   // Etapa 7: la red. Una publicación en la red ve las notas de las demás y escribe su versión.
   await db.query("alter table publications add column if not exists in_network boolean not null default false");
+  // Etapa 7: la dirección fija de cada nota (la que usa el sitio: /blog/{slug}) y el formato de entrada de la publicación.
+  await db.query(`
+    alter table articles add column if not exists slug text not null default '';
+    alter table publications add column if not exists default_format text not null default ''
+  `);
+  await db.query("create unique index if not exists idx_articles_slug on articles(publication_id, slug) where slug <> ''");
   // Las fotos en Cloudinary (server/storage.js): sin los bytes en la base, con su dirección y su nombre allá.
   await db.query(`
     alter table material_files alter column data drop not null;
@@ -311,7 +317,7 @@ async function createDeskTables(db) {
 
 // ---------- Publicaciones ----------
 
-const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, created_at, updated_at";
+const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, default_format, created_at, updated_at";
 
 const toPublication = (row) =>
   row && {
@@ -325,6 +331,7 @@ const toPublication = (row) =>
     zone: row.zone,
     styleRules: row.style_rules,
     inNetwork: Boolean(row.in_network),
+    defaultFormat: row.default_format || "",
     sections: Array.isArray(row.sections) && row.sections.length ? row.sections.map((section) => ({ ...section, stockPhotos: typeof section.stockPhotos === "boolean" ? section.stockPhotos : stockByDefault(section.name) })) : DEFAULT_SECTIONS,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -348,9 +355,9 @@ export async function slugTaken(slug, exceptId = null) {
 
 export async function createPublication(pub) {
   const { rows } = await query(
-    `insert into publications (slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) returning ${PUBLICATION_COLUMNS}`,
-    [pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork)]
+    `insert into publications (slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, default_format)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11) returning ${PUBLICATION_COLUMNS}`,
+    [pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork), pub.defaultFormat || ""]
   );
   return toPublication(rows[0]);
 }
@@ -358,9 +365,9 @@ export async function createPublication(pub) {
 export async function updatePublication(id, pub) {
   const { rows } = await query(
     `update publications set slug = $2, name = $3, domain = $4, language = $5, voice = $6, audience = $7, zone = $8,
-       style_rules = $9, sections = $10::jsonb, in_network = $11, updated_at = now()
+       style_rules = $9, sections = $10::jsonb, in_network = $11, default_format = $12, updated_at = now()
      where id = $1 returning ${PUBLICATION_COLUMNS}`,
-    [id, pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork)]
+    [id, pub.slug, pub.name, pub.domain, pub.language, pub.voice, pub.audience, pub.zone, pub.styleRules, JSON.stringify(pub.sections), Boolean(pub.inNetwork), pub.defaultFormat || ""]
   );
   return toPublication(rows[0]);
 }
@@ -684,7 +691,7 @@ export async function setFileStorage(id, { url, publicId }) {
 
 // ---------- Notas ----------
 
-const ARTICLE_COLUMNS = `a.id::text, a.publication_id::text, a.material_id::text, a.status, a.format, a.section, a.kicker, a.title, a.title_options,
+const ARTICLE_COLUMNS = `a.id::text, a.publication_id::text, a.material_id::text, a.status, a.slug, a.format, a.section, a.kicker, a.title, a.title_options,
   a.summary, a.body, a.highlight, a.social, a.photos, a.to_confirm, a.sources, a.ai, a.author_id::text, a.reviewer_id::text, a.created_at, a.updated_at, a.published_at, a.edited_at,
   coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer`;
 
@@ -696,6 +703,7 @@ const toArticle = (row) =>
     publicationId: row.publication_id,
     materialId: row.material_id,
     status: row.status,
+    slug: row.slug || "",
     format: row.format,
     section: row.section,
     kicker: row.kicker,
@@ -866,7 +874,7 @@ export async function searchArticles(publicationId, { q = "", status = "all", se
   const filter = where.join(" and ");
   const [{ rows }, count] = await Promise.all([
     query(
-      `select a.id::text, a.status, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at, a.edited_at,
+      `select a.id::text, a.status, a.slug, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at, a.edited_at,
               a.author_id::text, coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer${withBody ? ", a.body, a.highlight, a.sources" : ""}
          ${ARTICLE_JOINS}
         where ${filter}
@@ -881,6 +889,7 @@ export async function searchArticles(publicationId, { q = "", status = "all", se
     items: rows.map((row) => ({
       id: row.id,
       status: row.status,
+      slug: row.slug || "",
       format: row.format,
       section: row.section,
       kicker: row.kicker,
@@ -926,6 +935,66 @@ export async function findPublishedArticleById(id) {
   if (!isUuid(id)) return null;
   const { rows } = await query(`select ${ARTICLE_COLUMNS} ${ARTICLE_JOINS} where a.id = $1 and a.status = 'published'`, [id]);
   return toArticle(rows[0]);
+}
+
+// ---------- Direcciones fijas e importación (etapa 7) ----------
+
+/** Si la dirección ya es de otra nota de la publicación. */
+export async function slugTakenByOther(publicationId, slug, id) {
+  const { rows } = await query("select 1 from articles where publication_id = $1 and slug = $2 and id <> $3::uuid", [publicationId, slug, id]);
+  return rows.length > 0;
+}
+
+/** La primera vez que se publica, la nota recibe su dirección fija (`base`, o base-2, base-3… si está usada). */
+export async function ensureArticleSlug(publicationId, id, base) {
+  const { rows } = await query("select slug from articles where publication_id = $1 and id = $2", [publicationId, id]);
+  if (!rows[0] || rows[0].slug) return rows[0]?.slug || "";
+  for (let index = 1; index < 50; index += 1) {
+    const slug = index === 1 ? base : `${base}-${index}`;
+    if (!(await slugTakenByOther(publicationId, slug, id))) {
+      await query("update articles set slug = $3 where publication_id = $1 and id = $2 and slug = ''", [publicationId, id, slug]);
+      return slug;
+    }
+  }
+  return "";
+}
+
+/** Dónde está una nota (de cualquier publicación), para no pisar una ajena al importar. */
+export async function articleOwner(id) {
+  if (!isUuid(id)) return null;
+  const { rows } = await query("select publication_id::text, ai from articles where id = $1", [id]);
+  return rows[0] ? { publicationId: rows[0].publication_id, imported: Boolean(rows[0].ai?.importedFrom) } : null;
+}
+
+/** Crea o actualiza una nota importada, con su id, su dirección y sus fechas. */
+export async function importArticle(publicationId, article) {
+  await query(
+    `insert into articles (id, publication_id, status, format, section, kicker, title, title_options, summary, body, highlight, photos, to_confirm, sources, ai, slug, created_at, updated_at, published_at, edited_at)
+     values ($1, $2, 'published', $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb, '[]'::jsonb, $12::jsonb, $13::jsonb, $14, $15, now(), $15, $16)
+     on conflict (id) do update set format = excluded.format, section = excluded.section, kicker = excluded.kicker, title = excluded.title,
+       summary = excluded.summary, body = excluded.body, highlight = excluded.highlight, photos = excluded.photos, sources = excluded.sources,
+       slug = excluded.slug, published_at = excluded.published_at, edited_at = excluded.edited_at, status = 'published', updated_at = now()
+     where articles.publication_id = excluded.publication_id and articles.ai ? 'importedFrom'`,
+    [
+      article.id,
+      publicationId,
+      article.format,
+      article.section,
+      article.kicker,
+      article.title,
+      JSON.stringify([article.title]),
+      article.summary,
+      article.body,
+      article.highlight,
+      JSON.stringify(article.photos),
+      JSON.stringify(article.sources),
+      JSON.stringify({ importedFrom: article.source, importedAt: new Date().toISOString() }),
+      article.slug,
+      article.publishedAt,
+      article.editedAt,
+    ]
+  );
+  return findArticle(publicationId, article.id);
 }
 
 // ---------- La red (etapa 7) ----------

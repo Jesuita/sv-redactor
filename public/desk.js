@@ -79,7 +79,7 @@ export async function renderDesk(main, pub) {
   const review = byStatus("review");
   const drafts = byStatus("draft");
   const published = byStatus("published").slice(0, 15);
-  const formatOptions = Object.entries(desk.formats).map(([id, item]) => `<option value="${id}">${h.esc(item.label)} (${h.esc(item.words.split(",")[0].split(";")[0])})</option>`).join("");
+  const formatOptions = Object.entries(desk.formats).map(([id, item]) => `<option value="${id}"${id === pub.defaultFormat ? " selected" : ""}>${h.esc(item.label)} (${h.esc(item.words.split(",")[0].split(";")[0])})</option>`).join("");
   main.innerHTML = `
     <div class="desk-head">
       <div><span class="kicker">${h.esc(pub.zone || "Redacción")}</span><h1>${h.esc(pub.name)}</h1><a class="small" href="/s/${h.esc(pub.slug)}" target="_blank" rel="noopener" id="publicpage">Página pública ↗</a></div>
@@ -361,7 +361,7 @@ function materialDetails(material) {
 export async function renderMaterial(main, pub, id) {
   main.innerHTML = `<p class="loading">Cargando…</p>`;
   const [{ material }, desk] = await Promise.all([h.api(`/api/publications/${pub.id}/materials/${id}`), h.api(`/api/publications/${pub.id}/desk`)]);
-  const formatOptions = Object.entries(desk.formats).map(([key, item]) => `<option value="${key}">${h.esc(item.label)}</option>`).join("");
+  const formatOptions = Object.entries(desk.formats).map(([key, item]) => `<option value="${key}"${key === pub.defaultFormat ? " selected" : ""}>${h.esc(item.label)}</option>`).join("");
   main.innerHTML = `
     <a href="/p/${pub.id}/inicio" data-go class="back">← Redacción</a>
     <h1>Material</h1>

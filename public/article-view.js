@@ -86,7 +86,9 @@ export function bodyHtml(body, { photos = [], photoUrl = () => "", highlight = "
       out.push(`<h2>${inline(block.slice(3))}</h2>`);
       continue;
     }
-    out.push(`<p>${inline(block).replace(/\n/g, "<br>")}</p>`);
+    const lines = block.split("\n").map((row) => row.trim());
+    // Una lista: todas las líneas empiezan con "- " (o "• ").
+    out.push(lines.every((row) => /^[-•] /.test(row)) ? `<ul>${lines.map((row) => `<li>${inline(row.slice(2))}</li>`).join("")}</ul>` : `<p>${inline(block).replace(/\n/g, "<br>")}</p>`);
     lastParagraph = out.length - 1;
     paragraphs += 1;
     const here = placed.filter((photo) => Number(photo.after) === paragraphs);
@@ -95,7 +97,7 @@ export function bodyHtml(body, { photos = [], photoUrl = () => "", highlight = "
     if (highlight && paragraphs === spots.highlight) out.push(highlightHtml(highlight));
     if (readAlso && articleHref && paragraphs === spots.readAlso) out.push(readAlsoHtml(readAlso, articleHref));
   }
-  if (endMark && lastParagraph >= 0) out[lastParagraph] = out[lastParagraph].replace(/<\/p>$/, '<span class="rx-end" aria-hidden="true">■</span></p>');
+  if (endMark && lastParagraph >= 0 && out[lastParagraph].endsWith("</p>")) out[lastParagraph] = out[lastParagraph].replace(/<\/p>$/, '<span class="rx-end" aria-hidden="true">■</span></p>');
   out.push(...placed.filter((photo) => Number(photo.after) > paragraphs).map((photo) => figure(photo, photoUrl)), ...loose.map((photo) => figure(photo, photoUrl)));
   return out.join("\n");
 }

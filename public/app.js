@@ -327,7 +327,8 @@ function sectionRow(section = { name: "", color: "#57606a", stockPhotos: true })
 
 function renderPublicationForm(main, pub) {
   const isNew = !pub;
-  const data = pub || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: null, inNetwork: false };
+  const data = pub || { name: "", slug: "", domain: "", language: "es-AR", voice: "", audience: "", zone: "", styleRules: "", sections: null, inNetwork: false, defaultFormat: "" };
+  const formats = { "": "Que elija la IA según el material", breve: "Breve (120 a 250 palabras)", noticia: "Noticia (350 a 700 palabras)", nota: "Nota (800 a 1.300 palabras, con subtítulos)" };
   const languages = Object.entries(state.me.languages).map(([id, label]) => `<option value="${id}"${id === data.language ? " selected" : ""}>${esc(label)}</option>`).join("");
   const sections = data.sections || [
     { name: "Locales", color: "#d23a2f" }, { name: "Política", color: "#1f6feb" }, { name: "Economía", color: "#1a7f37" }, { name: "Sociedad", color: "#9a6700" },
@@ -354,6 +355,7 @@ function renderPublicationForm(main, pub) {
         <div class="field"><label for="zone">Zona<span class="hint">La ciudad o región que cubre. La búsqueda web mira primero ahí.</span></label><input id="zone" maxlength="120" value="${esc(data.zone)}" placeholder="Alta Gracia, Córdoba"></div>
         <div class="field"><label for="audience">A quién le habla</label><textarea id="audience" maxlength="1000" placeholder="Vecinos de la ciudad y de la región: gente común, no especialistas.">${esc(data.audience)}</textarea></div>
         <div class="field"><label for="voice">La voz<span class="hint">Cómo suena la publicación: tono, registro, qué la distingue.</span></label><textarea id="voice" maxlength="2000" placeholder="Directa y cercana, sin solemnidad. Frases cortas.">${esc(data.voice)}</textarea></div>
+        <div class="field"><label for="defaultFormat">Formato<span class="hint">El largo con el que escribe la IA si no se elige otro al pedir la nota.</span></label><select id="defaultFormat">${Object.entries(formats).map(([id, label]) => `<option value="${id}"${id === (data.defaultFormat || "") ? " selected" : ""}>${label}</option>`).join("")}</select></div>
         <div class="field"><label for="styleRules">Reglas de estilo<span class="hint">Una por línea. La IA las cumple siempre.</span></label><textarea id="styleRules" maxlength="3000" placeholder="No adjetivar.&#10;Atribuir siempre: quién lo dijo y dónde.&#10;Cifras en números.">${esc(data.styleRules)}</textarea></div>
       </div>
       <div class="card">
@@ -413,6 +415,7 @@ function renderPublicationForm(main, pub) {
       voice: form.voice.value,
       styleRules: form.styleRules.value,
       inNetwork: form.inNetwork.checked,
+      defaultFormat: form.defaultFormat.value,
       sections: [...list.querySelectorAll(".section-row")].map((row) => ({ name: row.querySelector("[data-name]").value, color: row.querySelector("input[type=color]").value, stockPhotos: row.querySelector("[data-stock]").checked })),
     };
     try {

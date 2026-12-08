@@ -56,7 +56,8 @@ export function apiCard(article, { pub, origin }) {
   const cover = article.photos?.[0];
   return {
     id: article.id,
-    slug: articlePath(pub, article).split("/").pop(),
+    // La dirección fija (la del sitio: /blog/{slug}); las notas sin publicar todavía no la tienen.
+    slug: article.slug || articlePath(pub, article).split("/").pop(),
     url: origin + articlePath(pub, article),
     section: apiSection(pub, article.section),
     kicker: article.kicker || "",

@@ -46,7 +46,8 @@ import {
 } from "./newsletter.js";
 import { isSecure, publicOrigin } from "./origin.js";
 import { NETWORK_DAYS, coverForVersion, networkMaterialText, versionSources } from "./network.js";
-import { checkStorage, cloudinaryConfig, destroyPhoto, fileBytes, placeFile, uploadPhoto, withBytes } from "./storage.js";
+import { MAX_IMPORT, articleSlug, cleanImport } from "./import.js";
+import { remotePhoto, checkStorage, cloudinaryConfig, destroyPhoto, fileBytes, placeFile, uploadPhoto, withBytes } from "./storage.js";
 export { publicOrigin };
 
 const MAX_BODY = 1_000_000;
@@ -443,7 +444,7 @@ route("POST", `${P}/topics/${ID}/write`, async ({ req, params, body }) => {
   const publication = await db.findPublication(params[0]);
   const links = await Promise.all(topic.sources.slice(0, 3).map((source) => readLink(source.url)));
   const material = await db.createMaterial({ publicationId: params[0], text: topicMaterialText(topic), links, createdBy: user.id });
-  const format = FORMATS[body.format] ? body.format : "";
+  const format = FORMATS[body.format] ? body.format : publication.defaultFormat;
   const request = [topic.section ? `Va en la sección ${topic.section}.` : "", String(body.request || "").slice(0, 1000)].filter(Boolean).join(" ");
   const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files: [], format, request, mode: "topic" }));
   const article = await db.createArticle(params[0], {
@@ -474,7 +475,7 @@ route("POST", `${P}/network/${ID}/write`, async ({ req, params, body }) => {
   if (await db.findVersion(params[0], original.id)) fail(409, "Esta nota ya tiene su versión en la redacción.");
   const url = `${publicOrigin(req)}${articlePath(source, original)}`;
   const material = await db.createMaterial({ publicationId: params[0], text: networkMaterialText(original, source, url), links: [], createdBy: user.id });
-  const format = FORMATS[body.format] ? body.format : "";
+  const format = FORMATS[body.format] ? body.format : publication.defaultFormat;
   const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files: [], format, request: String(body.request || "").slice(0, 1000), search: Boolean(body.search), mode: "version" }));
   const file = original.photos?.[0] ? await db.findPhotoWithData(original.photos[0].fileId) : null;
   const cover = coverForVersion(original, file, source);
@@ -548,7 +549,7 @@ route("POST", `${P}/materials/${ID}/write`, async ({ req, params, body }) => {
   if (material.status === "discarded") fail(409, "Ese material está descartado.");
   const files = await withBytes(await db.materialFilesWithData(material.id));
   if (!material.text && !material.links.some((link) => link.text) && !files.length) fail(400, "El material está vacío: no hay texto, ni un link que se pudiera leer, ni archivos.");
-  const format = FORMATS[body.format] ? body.format : "";
+  const format = FORMATS[body.format] ? body.format : body.format === "" ? "" : publication.defaultFormat;
   const mode = body.own ? "own" : "";
   const result = await runAi(params[0], (config) => writeFromMaterial({ ...config, publication, material, files, format, request: body.request, search: Boolean(body.search), mode }));
   const article = await db.createArticle(params[0], {
@@ -587,6 +588,7 @@ route("POST", `${P}/articles/${ID}/status`, async ({ req, params, body }) => {
   const to = String(body.status || "");
   if (!STATUS_LABELS[to]) fail(400, "Ese estado no existe.");
   if (!canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id })) fail(403, "Tu rol no permite ese cambio.");
+  if (to === "published") await db.ensureArticleSlug(params[0], article.id, articleSlug(article.title));
   return { article: await db.setArticleStatus(params[0], article.id, to, user.id) };
 });
 
@@ -759,7 +761,10 @@ route("GET", "/api/v1/publication", async ({ req }) => {
   return { headers: API_CACHE, data: { publication: apiPublication(pub, publicOrigin(req)) } };
 });
 
-/** Las notas publicadas, las últimas primero. ?section= (nombre o slug), ?q= (palabras), ?page=, ?per_page= (hasta 50). */
+/**
+ * Las notas publicadas, las últimas primero. ?section= (nombre o slug), ?q= (palabras), ?page=, ?per_page= (hasta 50).
+ * ?full=1: cada nota completa (texto, fotos, frase destacada), para un sitio que las copia (como brykko.com).
+ */
 route("GET", "/api/v1/articles", async ({ req, url }) => {
   const pub = await apiPublicationOr401(req);
   const origin = publicOrigin(req);
@@ -769,7 +774,9 @@ route("GET", "/api/v1/articles", async ({ req, url }) => {
   const perPage = Math.min(50, Math.max(1, Number(url.searchParams.get("per_page")) || 12));
   const page = Math.min(1000, Math.max(1, Number(url.searchParams.get("page")) || 1));
   const { items, total } = await db.searchArticles(pub.id, { status: "published", section, q: String(url.searchParams.get("q") || "").slice(0, 100), limit: perPage, offset: (page - 1) * perPage });
-  return { headers: API_CACHE, data: { items: items.map((article) => apiCard(article, { pub, origin })), total, page, perPage, pages: Math.ceil(total / perPage) } };
+  const full = url.searchParams.get("full") === "1";
+  const list = full ? (await Promise.all(items.map((item) => db.findArticle(pub.id, item.id)))).filter(Boolean).map((article) => apiArticle(article, { pub, origin })) : items.map((article) => apiCard(article, { pub, origin }));
+  return { headers: API_CACHE, data: { items: list, total, page, perPage, pages: Math.ceil(total / perPage) } };
 });
 
 route("GET", `/api/v1/articles/${ID}`, async ({ req, params }) => {
@@ -779,6 +786,60 @@ route("GET", `/api/v1/articles/${ID}`, async ({ req, params }) => {
   const [extras, opinions] = await Promise.all([db.articleExtras(pub.id, article), db.articleOpinions(article.id)]);
   return { headers: API_CACHE, data: { article: { ...apiArticle(article, { pub, origin: publicOrigin(req), extras }), opinions } } };
 });
+
+/** Una foto de una nota importada: si ya se trajo (mismo link), la misma. */
+async function importPhoto(publicationId, photo) {
+  const sourceRef = `import:${photo.url}`.slice(0, 600);
+  const existing = await db.findLibraryPhotoByRef(publicationId, sourceRef);
+  if (existing) return existing;
+  const file = await remotePhoto(publicationId, photo.url);
+  return db.addLibraryPhoto({ publicationId, source: photo.illustrative ? "pixabay" : "upload", sourceRef, name: "", ...file, credit: photo.credit, creditUrl: photo.creditUrl, caption: photo.caption });
+}
+
+/**
+ * Traer notas de otro sistema (server/import.js): hasta 10 por pedido, con la clave de la publicación. Cada una
+ * conserva su id y su dirección; mandarla de nuevo la actualiza. Nunca pisa una nota escrita en RedactIA.
+ */
+route(
+  "POST",
+  "/api/v1/import",
+  async ({ req, body }) => {
+    const pub = await apiPublicationOr401(req);
+    const list = Array.isArray(body.articles) ? body.articles : [];
+    if (!list.length || list.length > MAX_IMPORT) fail(400, `Mandá entre 1 y ${MAX_IMPORT} notas por pedido.`);
+    const results = [];
+    for (const input of list) {
+      const { article, error } = cleanImport(input, { sections: pub.sections });
+      if (error) {
+        results.push({ id: input?.id || null, error });
+        continue;
+      }
+      const owner = await db.articleOwner(article.id);
+      if (owner && (owner.publicationId !== pub.id || !owner.imported)) {
+        results.push({ id: article.id, error: "Ese id ya es de otra nota." });
+        continue;
+      }
+      if (await db.slugTakenByOther(pub.id, article.slug, article.id)) {
+        results.push({ id: article.id, error: `La dirección "${article.slug}" ya es de otra nota.` });
+        continue;
+      }
+      const photos = [];
+      const failed = [];
+      for (const photo of article.photos) {
+        try {
+          const stored = await importPhoto(pub.id, photo);
+          photos.push({ fileId: stored.id, caption: photo.caption, after: photos.length && photo.after > 0 ? photo.after : null, credit: stored.credit, creditUrl: stored.creditUrl, illustrative: stored.illustrative });
+        } catch (problem) {
+          failed.push(`${photo.url.slice(0, 120)}: ${problem.message}`);
+        }
+      }
+      await db.importArticle(pub.id, { ...article, photos });
+      results.push({ id: article.id, slug: article.slug, status: owner ? "updated" : "created", photos: photos.length, ...(failed.length ? { photoErrors: failed } : {}) });
+    }
+    return { headers: CORS_HEADERS, data: { results } };
+  },
+  { maxBody: 2_000_000 }
+);
 
 // ---------- Opiniones de los lectores (etapa 6) ----------
 
