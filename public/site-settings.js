@@ -20,20 +20,21 @@ function keysHtml(keys) {
     .join("")}</ul>`;
 }
 
-function docsHtml(origin) {
-  const base = h.esc(origin);
-  return `<details class="api-docs">
-    <summary><b>Cómo se usa</b> (para quien arma la web)</summary>
-    <p class="small">Cada pedido lleva la clave en el encabezado <code>Authorization: Bearer rx_…</code>. Pedila desde el servidor de la web, no desde el navegador, así la clave no queda a la vista. Solo devuelve notas publicadas.</p>
-    <table class="api-table small">
-      <tr><td><code>GET ${base}/api/v1/publication</code></td><td>Nombre, zona y secciones (con su color).</td></tr>
-      <tr><td><code>GET ${base}/api/v1/articles</code></td><td>Las notas, las últimas primero. Filtros: <code>?section=</code>, <code>?q=</code>, <code>?page=</code>, <code>?per_page=</code> (hasta 50).</td></tr>
-      <tr><td><code>GET ${base}/api/v1/articles/{id}</code></td><td>Una nota completa: el texto, el cuerpo en HTML (fotos en su lugar, frase destacada, ■ final), fotos con crédito, la imagen para compartir, "Leé también" y relacionadas.</td></tr>
-    </table>
-    <p class="small">Ejemplo:</p>
-    <pre class="api-example">curl -H "Authorization: Bearer rx_…" ${base}/api/v1/articles?per_page=5</pre>
-    <p class="small">El cuerpo usa las clases de <a href="/article.css" target="_blank" rel="noopener">article.css</a>: se pueden copiar o reemplazar por las de la web.</p>
-  </details>`;
+function docsHtml() {
+  return `<p class="small api-help">Para quien arma la web: <a href="/ayuda-api.html" target="_blank" rel="noopener"><b>la ayuda de la API</b> ↗</a>. Qué se puede pedir, cómo llegan las notas al instante y ejemplos para copiar.</p>`;
+}
+
+/** Los sitios que pueden abrir RedactIA adentro (como el modal "Escribir con RedactIA" de Brykko). */
+function embedHtml(pub) {
+  const origins = pub.embedOrigins || [];
+  return `<form class="card" id="embedform">
+    <h3>Abrir RedactIA dentro de tu sistema</h3>
+    <p class="small">Si tu panel muestra RedactIA adentro (en una ventana o un recuadro), escribí acá su dirección, una por renglón. Por seguridad, el navegador no deja abrir RedactIA dentro de ningún otro sitio.</p>
+    <div id="embedmsg" class="notice"></div>
+    <textarea id="embedorigins" rows="3" placeholder="https://www.tusitio.com" spellcheck="false" aria-label="Sitios que pueden abrir RedactIA adentro">${h.esc(origins.join("\n"))}</textarea>
+    ${pub.connectedOrigin && !origins.includes(pub.connectedOrigin) ? `<p class="muted small">También puede, sin cargarlo: <b>${h.esc(pub.connectedOrigin)}</b> (se conectó con una clave de la API para recibir las notas al instante).</p>` : ""}
+    <div class="actions"><button class="secondary" type="submit">Guardar los sitios</button></div>
+  </form>`;
 }
 
 export async function renderSite(main, pub) {
@@ -61,8 +62,21 @@ export async function renderSite(main, pub) {
         <p class="small"><b>Copiá la clave ahora:</b> por seguridad no se vuelve a mostrar. Si se pierde, se borra y se hace otra.</p>
         <div class="copy-box"><input id="newkeyvalue" readonly aria-label="La clave nueva"><button class="secondary" type="button" id="copykey">Copiar</button></div>
       </div>
-      ${docsHtml(origin)}
-    </div>`;
+      ${docsHtml()}
+    </div>
+    ${embedHtml(pub)}`;
+  main.querySelector("#embedform").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const box = main.querySelector("#embedmsg");
+    try {
+      const { publication } = await h.api(`/api/publications/${pub.id}/embed`, { method: "PUT", body: { origins: main.querySelector("#embedorigins").value }, button: event.submitter });
+      pub.embedOrigins = publication.embedOrigins;
+      main.querySelector("#embedorigins").value = publication.embedOrigins.join("\n");
+      h.show(box, publication.embedOrigins.length ? `Listo: RedactIA se puede abrir dentro de ${publication.embedOrigins.join(", ")} (tarda hasta un minuto).` : "Listo: no se carga ningún sitio.", "ok");
+    } catch (error) {
+      h.show(box, error.message);
+    }
+  });
   const msg = main.querySelector("#msg");
   const form = main.querySelector("#newkey");
   form.addEventListener("submit", async (event) => {

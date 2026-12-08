@@ -45,7 +45,7 @@ async function api(path, { method = "GET", body, button } = {}) {
       credentials: "same-origin",
     });
     const data = await response.json().catch(() => ({}));
-    if (response.status === 401 && !path.startsWith("/api/login") && !path.includes("/accept")) {
+    if (response.status === 401 && !path.startsWith("/api/login") && !path.includes("/accept") && !path.startsWith("/api/password/")) {
       state.me = null;
       go("/");
     }
@@ -88,6 +88,7 @@ async function render() {
   const url = new URL(location.href);
   try {
     if (url.pathname === "/aceptar") return renderAccept(url.searchParams.get("token") || "");
+    if (url.pathname === "/recuperar") return renderReset(url.searchParams.get("token") || "");
     if (!state.me) await loadMe();
     if (!state.me) return await renderLogin();
     if (url.pathname === "/nueva" && state.me.user.isSuperadmin) return await renderShell(null, "nueva");
@@ -111,7 +112,7 @@ async function render() {
 
 // ---------- Entrar ----------
 
-async function renderLogin() {
+async function renderLogin(email = "") {
   // Sin ningún usuario todavía: la pantalla para crear el primero.
   const setup = await api("/api/setup").catch(() => ({ needed: false }));
   if (setup.needed) return renderSetup(setup);
@@ -121,13 +122,15 @@ async function renderLogin() {
       <span class="brand">Redact<b>IA</b></span>
       <p class="lead">La redacción con IA de tu medio.</p>
       <div id="msg" class="notice"></div>
-      <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" required value="${esc(email)}"></div>
       <div class="field"><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" required></div>
       <button class="primary wide" type="submit">Entrar</button>
+      <p class="small center"><button class="link" type="button" id="forgot">¿Te olvidaste la contraseña?</button></p>
       <p class="muted small">¿No tenés cuenta? Pedile una invitación a quien administra tu publicación.</p>
     </form></div>`;
   const form = document.getElementById("login");
-  form.email.focus();
+  (email ? form.password : form.email).focus();
+  document.getElementById("forgot").addEventListener("click", () => renderForgot(form.email.value));
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
@@ -136,6 +139,72 @@ async function renderLogin() {
       await loadMe();
       // Vuelve a donde se quería ir (el modal abre directo la publicación); desde la portada, a la portada.
       go(location.pathname.startsWith("/p/") ? location.pathname + location.search : "/", { replace: true });
+    } catch (error) {
+      show(document.getElementById("msg"), error.message);
+    }
+  });
+}
+
+// ---------- Me olvidé la contraseña ----------
+
+/** Pide el link por email. La respuesta es la misma tenga o no cuenta ese email (no deja averiguar quién usa RedactIA). */
+function renderForgot(email = "") {
+  document.title = "Cambiar la contraseña · RedactIA";
+  app.innerHTML = `
+    <div class="auth"><form class="auth-card" id="forgotform">
+      <span class="brand">Redact<b>IA</b></span>
+      <p class="lead">Te mandamos un link para elegir una contraseña nueva.</p>
+      <div id="msg" class="notice"></div>
+      <div class="field"><label for="email">Tu email</label><input id="email" type="email" autocomplete="username" required value="${esc(email)}"></div>
+      <button class="primary wide" type="submit">Mandarme el link</button>
+      <p class="small center"><button class="link" type="button" id="back">Volver a entrar</button></p>
+    </form></div>`;
+  const form = document.getElementById("forgotform");
+  form.email.focus();
+  document.getElementById("back").addEventListener("click", () => renderLogin(form.email?.value || email));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const sentTo = form.email.value.trim();
+      await api("/api/password/forgot", { method: "POST", body: { email: sentTo }, button: form.querySelector("button[type=submit]") });
+      form.querySelector(".field").remove();
+      form.querySelector("button[type=submit]").remove();
+      show(document.getElementById("msg"), `Si ${sentTo} tiene una cuenta, te llega un email con el link en unos minutos (vence en una hora). Mirá también en spam.`, "ok");
+    } catch (error) {
+      show(document.getElementById("msg"), error.message);
+    }
+  });
+}
+
+/** El link del email: elegir la contraseña nueva (con el indicador de fuerza) y quedar adentro. */
+async function renderReset(token) {
+  document.title = "Contraseña nueva · RedactIA";
+  let info;
+  try {
+    info = await api(`/api/password/reset/${encodeURIComponent(token)}`);
+  } catch (error) {
+    app.innerHTML = `<div class="auth"><div class="auth-card"><span class="brand">Redact<b>IA</b></span><div class="notice error">${esc(error.message)}</div><a class="button secondary" href="/" data-go>Ir a entrar</a></div></div>`;
+    return;
+  }
+  app.innerHTML = `
+    <div class="auth"><form class="auth-card" id="resetform">
+      <span class="brand">Redact<b>IA</b></span>
+      <p class="lead">Elegí una contraseña nueva para <b>${esc(info.email)}</b>.</p>
+      <div id="msg" class="notice"></div>
+      ${passwordFieldHtml({ label: "Contraseña nueva" })}
+      <p class="muted small">Al guardarla se cierra tu sesión en las demás computadoras y celulares.</p>
+      <button class="primary wide" type="submit">Guardar y entrar</button>
+    </form></div>`;
+  const form = document.getElementById("resetform");
+  form.password.focus();
+  const password = wirePasswordField(form, { inputs: () => [info.email] });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!password.isOk()) return show(document.getElementById("msg"), "La contraseña todavía no alcanza: mirá lo que dice debajo.");
+    try {
+      await api(`/api/password/reset/${encodeURIComponent(token)}`, { method: "POST", body: { password: form.password.value, embedded: EMBEDDED }, button: form.querySelector("button[type=submit]") });
+      await loadMe();
+      go("/", { replace: true });
     } catch (error) {
       show(document.getElementById("msg"), error.message);
     }
@@ -387,7 +456,9 @@ function renderPublicationForm(main, pub) {
         <p class="muted small">Las publicaciones de la red ven las notas que publican las demás y pueden escribir su propia versión: la IA la escribe de nuevo, con su voz y para su público, y cita la original. Sus notas publicadas también las ven las otras.</p>
       </div>
       <button class="primary" type="submit">${isNew ? "Crear la publicación" : "Guardar los cambios"}</button>
-    </form>`;
+    </form>
+    ${isNew ? "" : aiLimitCard(data)}`;
+  if (!isNew) wireAiLimit(main, pub);
   const form = document.getElementById("pubform");
   const list = document.getElementById("sections");
   let slugTouched = Boolean(data.slug);
@@ -444,6 +515,43 @@ function renderPublicationForm(main, pub) {
     } catch (error) {
       show(document.getElementById("msg"), error.message);
       document.getElementById("msg").scrollIntoView({ block: "center" });
+    }
+  });
+}
+
+/**
+ * El tope mensual de IA: lo ve el administrador de la publicación y solo lo cambia el superadmin de RedactIA (quien paga
+ * la IA). Al llegar, la IA no escribe más hasta el mes siguiente.
+ */
+function aiLimitCard(pub) {
+  const limit = Number(pub.aiLimitUsd) || 0;
+  const editable = state.me.user.isSuperadmin;
+  return `<form class="card" id="ailimit">
+    <h3>Tope de IA por mes</h3>
+    <div id="limitmsg" class="notice"></div>
+    <p class="small">${limit ? `La IA de ${esc(pub.name)} puede gastar hasta <b>USD ${limit.toFixed(2)}</b> por mes. Al llegar, deja de escribir hasta el 1° del mes siguiente.` : `${esc(pub.name)} no tiene tope: la IA escribe todo lo que se le pida.`}</p>
+    ${
+      editable
+        ? `<div class="copy-box"><input id="limitusd" inputmode="decimal" value="${limit ? limit.toFixed(2) : "0"}" aria-label="Tope en dólares por mes (0 = sin tope)"><button class="secondary" type="submit">Guardar el tope</button></div>
+           <p class="muted small">En dólares por mes; 0 = sin tope. Solo lo ve editable el superadmin de RedactIA.</p>`
+        : `<p class="muted small">Lo cambia quien administra RedactIA.</p>`
+    }
+  </form>`;
+}
+
+function wireAiLimit(main, pub) {
+  const form = main.querySelector("#ailimit");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.limitusd) return;
+    try {
+      const { publication } = await api(`/api/publications/${pub.id}/ai-limit`, { method: "PUT", body: { usd: form.limitusd.value }, button: event.submitter });
+      await loadMe();
+      form.outerHTML = aiLimitCard({ ...pub, ...publication });
+      wireAiLimit(main, { ...pub, ...publication });
+      show(main.querySelector("#limitmsg"), publication.aiLimitUsd ? `Listo: tope de USD ${publication.aiLimitUsd.toFixed(2)} por mes.` : "Listo: sin tope.", "ok");
+    } catch (error) {
+      show(main.querySelector("#limitmsg"), error.message);
     }
   });
 }

@@ -131,7 +131,7 @@ try {
 
   // Guardar con el botón girando mientras trabaja.
   await page.fill("#voice", "Directa, cercana y sin solemnidad.");
-  const save = page.locator("button[type=submit]");
+  const save = page.locator("#pubform button[type=submit]");
   await page.route("**/api/publications/*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await route.continue();
@@ -143,11 +143,21 @@ try {
   check((await page.textContent(".notice.ok")).includes("quedaron guardados"), "guardar: confirma");
   await page.fill("#name", "");
   await page.locator("#name").evaluate((input) => input.removeAttribute("required"));
-  await page.click("button[type=submit]");
+  await page.click("#pubform button[type=submit]");
   await page.waitForSelector(".notice.error");
   check((await page.textContent(".notice.error")).includes("nombre"), "sin nombre: muestra el error");
   await page.reload();
   check((await page.inputValue("#voice")) === "Directa, cercana y sin solemnidad.", "lo guardado sigue después de recargar");
+
+  // Tope de IA por mes: lo pone el superadmin (quien paga la IA).
+  await page.waitForSelector("#ailimit #limitusd");
+  await page.fill("#limitusd", "3");
+  await page.click("#ailimit button[type=submit]");
+  await page.waitForSelector("#limitmsg.ok");
+  check((await page.textContent("#ailimit")).includes("hasta USD 3.00 por mes"), "tope de IA: el superadmin lo pone y se ve");
+  await page.fill("#limitusd", "0");
+  await page.click("#ailimit button[type=submit]");
+  await page.waitForSelector("#ailimit >> text=no tiene tope");
 
   // La redacción, vacía.
   await page.click(".tabs >> text=Redacción");
@@ -447,6 +457,17 @@ try {
   const apiData = await apiList.json();
   check(apiList.status === 200 && apiData.total === 1 && apiData.items[0].title === "Corte de luz el martes en barrio Sur, de 8 a 12", "con la clave, la API devuelve las notas publicadas");
   await shot(page, "12-sitio-api");
+  // Los sitios que pueden abrir RedactIA adentro: van al encabezado del panel.
+  await page.fill("#embedorigins", "www.ejemplo-medio.com\nhttp://mal.com");
+  await page.click("#embedform button[type=submit]");
+  await page.waitForSelector("#embedmsg.error");
+  await page.fill("#embedorigins", "www.ejemplo-medio.com");
+  await page.click("#embedform button[type=submit]");
+  await page.waitForSelector("#embedmsg.ok");
+  const panelCsp = (await fetch(`${BASE}/p/x`)).headers.get("content-security-policy") || "";
+  check(panelCsp.includes("https://www.ejemplo-medio.com"), "Sitio: el sitio cargado puede abrir el panel adentro", panelCsp);
+  const help = await fetch(`${BASE}/ayuda-api.html`);
+  check(help.ok && (await help.text()).includes("x-redactia-signature") && (await page.locator('a[href="/ayuda-api.html"]').count()) === 1, "Sitio: link a la ayuda de la API");
   await page.reload();
   await page.waitForSelector(".api-keys li");
   check(await page.locator("#newkeybox").isHidden(), "al volver, la clave entera ya no se muestra");
@@ -591,6 +612,27 @@ try {
   await carla.click("button[type=submit]");
   await carla.waitForSelector("text=Todavía no estás en ninguna publicación");
   check(true, "entra con la contraseña nueva");
+  await carla.click("#logout");
+  await carla.waitForSelector("#login");
+
+  // Me olvidé la contraseña: el link llega por email, se elige una nueva y queda adentro.
+  await carla.click("#forgot");
+  await carla.fill("#email", "carla@redactia.test");
+  await carla.click("#forgotform button[type=submit]");
+  await carla.waitForSelector(".notice.ok");
+  const resetMail = fs.readdirSync(OUTBOX).map((name) => JSON.parse(fs.readFileSync(path.join(OUTBOX, name), "utf8"))).find((mail) => mail.to[0] === "carla@redactia.test" && /contraseña/.test(mail.subject));
+  const resetLink = resetMail?.text.match(/https?:\S+recuperar\?token=[A-Za-z0-9_-]+/)?.[0];
+  check(Boolean(resetLink), "olvidé la contraseña: llega el email con el link");
+  await carla.goto(resetLink);
+  await carla.waitForSelector("#resetform");
+  await carla.fill("#password", "luna azul campo faro");
+  await carla.click("#resetform button[type=submit]");
+  await carla.waitForSelector("text=Todavía no estás en ninguna publicación");
+  check(true, "olvidé la contraseña: elige una nueva y queda adentro");
+  await carla.goto(resetLink);
+  await carla.waitForSelector(".notice.error");
+  check((await carla.textContent(".notice.error")).includes("ya se usó"), "el link de la contraseña sirve una sola vez");
+  await carla.goto(BASE);
   await carla.click("#logout");
   await carla.waitForSelector("#login");
 

@@ -249,6 +249,18 @@ async function createDeskTables(db) {
     alter table material_files add column if not exists storage_url text not null default '';
     alter table material_files add column if not exists storage_id text not null default ''
   `);
+  // Vender RedactIA: "me olvidé la contraseña", los sitios que pueden abrir el panel adentro y el tope mensual de IA.
+  await db.query(`
+    create table if not exists password_resets (
+      token_hash text primary key,
+      user_id uuid not null references users(id) on delete cascade,
+      expires_at timestamptz not null,
+      used_at timestamptz,
+      created_at timestamptz not null default now()
+    );
+    alter table publications add column if not exists embed_origins jsonb not null default '[]'::jsonb;
+    alter table publications add column if not exists ai_limit_usd numeric(10, 2) not null default 0
+  `);
   // El aviso al sitio cuando cambia una nota publicada (server/webhook.js): la dirección y el secreto de la firma.
   await db.query(`
     alter table publications add column if not exists webhook_url text not null default '';
@@ -322,7 +334,7 @@ async function createDeskTables(db) {
 
 // ---------- Publicaciones ----------
 
-const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, default_format, created_at, updated_at";
+const PUBLICATION_COLUMNS = "id::text, slug, name, domain, language, voice, audience, zone, style_rules, sections, in_network, default_format, embed_origins, ai_limit_usd::float as ai_limit_usd, webhook_url, created_at, updated_at";
 
 const toPublication = (row) =>
   row && {
@@ -337,6 +349,10 @@ const toPublication = (row) =>
     styleRules: row.style_rules,
     inNetwork: Boolean(row.in_network),
     defaultFormat: row.default_format || "",
+    embedOrigins: Array.isArray(row.embed_origins) ? row.embed_origins : [],
+    aiLimitUsd: Number(row.ai_limit_usd) || 0,
+    // El sitio que se conectó con una clave (registró su aviso): también puede abrir el panel adentro.
+    connectedOrigin: row.webhook_url ? new URL(row.webhook_url).origin : "",
     sections: Array.isArray(row.sections) && row.sections.length ? row.sections.map((section) => ({ ...section, stockPhotos: typeof section.stockPhotos === "boolean" ? section.stockPhotos : stockByDefault(section.name) })) : DEFAULT_SECTIONS,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1117,6 +1133,54 @@ export async function publicationForApiKey(keyHash) {
   if (!rows[0]) return null;
   await query("update api_keys set last_used_at = now() where id = $1 and (last_used_at is null or last_used_at < now() - interval '5 minutes')", [rows[0].id]);
   return findPublication(rows[0].publication_id);
+}
+
+// ---------- Me olvidé la contraseña ----------
+
+export async function createPasswordReset(userId, tokenHash, minutes) {
+  // Un pedido nuevo anula los anteriores de esa persona.
+  await query("delete from password_resets where user_id = $1 or expires_at < now() - interval '1 day'", [userId]);
+  await query("insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + make_interval(mins => $3))", [tokenHash, userId, minutes]);
+}
+
+/** La persona del link, si el link existe, no se usó y no venció. */
+export async function findPasswordReset(tokenHash) {
+  const { rows } = await query(
+    `select u.id::text as id, u.email, u.name from password_resets r join users u on u.id = r.user_id
+     where r.token_hash = $1 and r.used_at is null and r.expires_at > now()`,
+    [tokenHash]
+  );
+  return rows[0] || null;
+}
+
+export async function usePasswordReset(tokenHash) {
+  const { rowCount } = await query("update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now()", [tokenHash]);
+  return rowCount === 1;
+}
+
+export async function deleteAllSessions(userId) {
+  await query("delete from sessions where user_id = $1", [userId]);
+}
+
+// ---------- Sitios que abren el panel adentro y tope de IA ----------
+
+export async function setEmbedOrigins(publicationId, origins) {
+  await query("update publications set embed_origins = $2::jsonb, updated_at = now() where id = $1", [publicationId, JSON.stringify(origins)]);
+}
+
+export async function setAiLimit(publicationId, usd) {
+  await query("update publications set ai_limit_usd = $2, updated_at = now() where id = $1", [publicationId, usd]);
+}
+
+/** Todos los sitios que pueden abrir el panel adentro: los que cargó cada publicación y los que se conectaron con su clave. */
+export async function allEmbedOrigins() {
+  const { rows } = await query("select embed_origins, webhook_url from publications");
+  const origins = new Set();
+  for (const row of rows) {
+    for (const origin of Array.isArray(row.embed_origins) ? row.embed_origins : []) origins.add(origin);
+    if (row.webhook_url) origins.add(new URL(row.webhook_url).origin);
+  }
+  return [...origins];
 }
 
 // ---------- El aviso al sitio (server/webhook.js) ----------

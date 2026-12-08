@@ -34,6 +34,7 @@ import {
   MAX_ISSUE_NOTES,
   NEWSLETTER_EVERY_DAYS,
   buildConfirmEmail,
+  buildResetEmail,
   buildNewsletterEmail,
   buildWelcomeEmail,
   cleanEmail as cleanSubscriberEmail,
@@ -48,6 +49,7 @@ import { isSecure, publicOrigin } from "./origin.js";
 import { NETWORK_DAYS, coverForVersion, networkMaterialText, versionSources } from "./network.js";
 import { MAX_IMPORT, articleSlug, cleanImport } from "./import.js";
 import { cleanWebhookUrl, newWebhookSecret, sendWebhook } from "./webhook.js";
+import { PANEL_HTML, cleanOrigins, frameAncestors } from "./embed.js";
 import { remotePhoto, checkStorage, cloudinaryConfig, destroyPhoto, fileBytes, placeFile, uploadPhoto, withBytes } from "./storage.js";
 export { publicOrigin };
 
@@ -235,6 +237,88 @@ route("POST", "/api/logout", async ({ req, res }) => {
   return { ok: true };
 });
 
+// ---------- Me olvidé la contraseña ----------
+
+export const RESET_MINUTES = 60;
+
+/** Siempre responde lo mismo, exista o no la cuenta: no deja saber qué emails tienen cuenta. */
+route("POST", "/api/password/forgot", async ({ req, body }) => {
+  const email = cleanEmail(body.email);
+  if (!email) fail(400, "Escribí un email válido.");
+  if (!emailReady()) fail(503, "RedactIA todavía no puede mandar emails. Pedile a quien administra RedactIA que te cambie la contraseña.");
+  if (limiter.blocked(`forgot:${email}`)) fail(429, "Ya pediste varios links. Probá de nuevo en 15 minutos.");
+  limiter.fail(`forgot:${email}`);
+  const user = await db.findUserByEmail(email);
+  if (user) {
+    const { token, hash } = newToken();
+    await db.createPasswordReset(user.id, hash, RESET_MINUTES);
+    const sent = await sendEmail({ to: email, fromName: "RedactIA", ...buildResetEmail({ name: user.name, resetUrl: `${publicOrigin(req)}/recuperar?token=${token}`, minutes: RESET_MINUTES }) });
+    if (!sent.ok) console.warn("Email para cambiar la contraseña:", sent.error);
+  }
+  return { ok: true };
+});
+
+route("GET", "/api/password/reset/([A-Za-z0-9_-]{20,100})", async ({ params }) => {
+  const user = await db.findPasswordReset(hashToken(params[0]));
+  if (!user) fail(404, "El link no existe, ya se usó o venció. Pedí otro desde la pantalla de entrar.");
+  return { email: user.email };
+});
+
+/** La contraseña nueva: cierra todas las sesiones de la persona (por si alguien más la sabía) y la deja adentro. */
+route("POST", "/api/password/reset/([A-Za-z0-9_-]{20,100})", async ({ req, res, params, body }) => {
+  const hash = hashToken(params[0]);
+  const found = await db.findPasswordReset(hash);
+  if (!found) fail(404, "El link no existe, ya se usó o venció. Pedí otro desde la pantalla de entrar.");
+  const problem = passwordProblem(body.password, [found.name, found.email]);
+  if (problem) fail(400, problem);
+  if (!(await db.usePasswordReset(hash))) fail(404, "El link ya se usó. Pedí otro desde la pantalla de entrar.");
+  await db.setUserPassword(found.id, await hashPassword(body.password));
+  await db.deleteAllSessions(found.id);
+  limiter.reset(found.email);
+  await startSession(res, req, await db.findUserByEmail(found.email), { embedded: body.embedded === true });
+  return { ok: true };
+});
+
+// ---------- Vender RedactIA: sitios que abren el panel adentro y tope de IA ----------
+
+let embedCache = { at: 0, origins: [] };
+async function embedOrigins() {
+  if (Date.now() - embedCache.at < 60_000) return embedCache.origins;
+  try {
+    embedCache = { at: Date.now(), origins: await db.allEmbedOrigins() };
+  } catch (error) {
+    console.warn("Sitios del panel:", error.message);
+  }
+  return embedCache.origins;
+}
+const forgetEmbedOrigins = () => (embedCache = { at: 0, origins: [] });
+
+/** El panel (las direcciones sin archivo: /, /p/…, /cuenta…), con los sitios que lo pueden abrir adentro. */
+export async function panelPage() {
+  await db.ensureSchema().catch(() => null);
+  return { raw: PANEL_HTML, status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": frameAncestors(await embedOrigins()), "x-robots-tag": "noindex" } };
+}
+
+route("PUT", `/api/publications/${ID}/embed`, async ({ req, params, body }) => {
+  const user = await requireUser(req);
+  await requireRole(user, params[0], "configure");
+  const { origins, error } = cleanOrigins(body.origins);
+  if (error) fail(400, error);
+  await db.setEmbedOrigins(params[0], origins);
+  forgetEmbedOrigins();
+  return { publication: await db.findPublication(params[0]) };
+});
+
+route("PUT", `/api/publications/${ID}/ai-limit`, async ({ req, params, body }) => {
+  const user = await requireUser(req);
+  if (!user.isSuperadmin) fail(403, "El tope de IA lo pone el superadmin de RedactIA.");
+  const usd = Number(String(body.usd ?? "").replace(",", "."));
+  if (!Number.isFinite(usd) || usd < 0 || usd > 10_000) fail(400, "Escribí un monto en dólares (0 = sin tope).");
+  if (!(await db.findPublication(params[0]))) fail(404, "No encontré esa publicación.");
+  await db.setAiLimit(params[0], Math.round(usd * 100) / 100);
+  return { publication: await db.findPublication(params[0]) };
+});
+
 route("POST", "/api/publications", async ({ req, body }) => {
   const user = await requireUser(req);
   if (!user.isSuperadmin) fail(403, "Solo el superadmin de RedactIA crea publicaciones.");
@@ -384,6 +468,7 @@ export function aiErrorMessage(error) {
 async function runAi(publicationId, task) {
   const config = aiConfig();
   if (!config) fail(503, "Falta la clave de la IA (ANTHROPIC_API_KEY) en el servidor.");
+  await checkAiLimit(publicationId);
   try {
     const result = await task(config);
     await db.addAiUsage(publicationId, result.costUsd);
@@ -395,6 +480,17 @@ async function runAi(publicationId, task) {
     console.error("Error de Claude:", error?.status || "", error?.message || error);
     fail(502, aiErrorMessage(error));
   }
+}
+
+/**
+ * El tope mensual de IA de la publicación (lo pone el superadmin de RedactIA, que paga la IA; 0 = sin tope). Se mira
+ * antes de cada pedido: el último pedido del mes puede pasarlo por unos centavos.
+ */
+async function checkAiLimit(publicationId) {
+  const pub = await db.findPublication(publicationId);
+  if (!pub?.aiLimitUsd) return;
+  const usage = await db.aiUsage(publicationId);
+  if (usage.costUsd >= pub.aiLimitUsd) fail(402, `${pub.name} llegó al tope de IA de este mes (USD ${pub.aiLimitUsd.toFixed(2)}). Vuelve el 1° del mes que viene, o pedile a quien administra RedactIA que lo suba.`);
 }
 
 const P = `/api/publications/${ID}`;
@@ -422,7 +518,7 @@ route("GET", `${P}/desk`, async ({ req, params }) => {
   const [materials, articles, usage, publication] = await Promise.all([db.listMaterials(params[0]), db.listArticles(params[0]), db.aiUsage(params[0]), db.findPublication(params[0])]);
   const topics = await db.listTopics(params[0]);
   const network = publication.inNetwork ? await db.networkArticles(params[0], { days: NETWORK_DAYS }) : null;
-  return { role, materials, articles, topics, network, topicKinds: TOPIC_KINDS, socialChannels: SOCIAL_CHANNELS, usage: can(role, "configure") ? usage : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
+  return { role, materials, articles, topics, network, topicKinds: TOPIC_KINDS, socialChannels: SOCIAL_CHANNELS, usage: can(role, "configure") ? { ...usage, limitUsd: publication.aiLimitUsd } : null, aiEnabled: Boolean(aiConfig()), photoBank: Boolean(photoBank()), formats: FORMATS, statuses: STATUS_LABELS, quickChanges: Object.keys(QUICK_CHANGES) };
 });
 
 // ---------- Temas y agenda (etapa 5) ----------
@@ -785,6 +881,7 @@ route("POST", "/api/v1/webhook", async ({ req, body }) => {
   const url = cleanWebhookUrl(body.url);
   if (!url) fail(400, "La dirección del aviso tiene que ser https.");
   const secret = await db.setPublicationWebhook(pub.id, url, newWebhookSecret());
+  forgetEmbedOrigins();
   const origin = publicOrigin(req);
   return { headers: CORS_HEADERS, data: { url, secret, publicationId: pub.id, panelUrl: `${origin}/p/${pub.id}` } };
 });
@@ -1210,6 +1307,11 @@ route("GET", `/api/files/${ID}`, async ({ req, params }) => {
 export async function handleRequest(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const method = req.method || "GET";
+  if (url.pathname === "/__panel" && (method === "GET" || method === "HEAD")) {
+    const page = await panelPage();
+    res.writeHead(page.status, page.headers);
+    return res.end(method === "HEAD" ? "" : page.raw);
+  }
   if (url.pathname.startsWith("/s/") && method === "GET") {
     try {
       await db.ensureSchema();

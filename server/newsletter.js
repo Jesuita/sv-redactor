@@ -163,3 +163,22 @@ Al terminar, llamá a guardar_entrada. No escribas el texto fuera de la herramie
   if (!intro) throw Object.assign(new Error("La entrada llegó vacía. Probá de nuevo."), { usage: result.usage, costUsd: result.costUsd });
   return { intro, subject, usage: result.usage, model: result.model, costUsd: result.costUsd };
 }
+
+/** "Me olvidé la contraseña" (cuentas de RedactIA): el link para elegir una nueva, que vence en una hora. */
+export function buildResetEmail({ name = "", resetUrl, minutes = 60 }) {
+  const pub = { name: "RedactIA", zone: "" };
+  const body = `${paragraph(`<strong style="color:${INK};font-size:20px;font-family:${SERIF}">Elegí una contraseña nueva</strong>`)}
+${paragraph(`${name ? `Hola, ${esc(name)}. ` : ""}Pediste cambiar la contraseña de tu cuenta de RedactIA. Tocá el botón y elegí una nueva:`)}
+${button("Elegir una contraseña nueva", resetUrl)}
+${paragraph(`El link sirve una sola vez y vence en ${minutes === 60 ? "una hora" : `${minutes} minutos`}. Al cambiarla se cierra tu sesión en las demás computadoras y celulares.`, `font-size:14px;color:${MUTED}`)}
+${paragraph("Si no lo pediste vos, ignorá este email: tu contraseña sigue igual.", `font-size:14px;color:${MUTED}`)}
+${paragraph(`Si el botón no anda, copiá este link: <a href="${esc(resetUrl)}" style="color:${MUTED};word-break:break-all">${esc(resetUrl)}</a>`, `font-size:12px;color:${MUTED}`)}`;
+  return {
+    subject: "Cambiá tu contraseña de RedactIA",
+    html: emailShell({ pub, title: "Elegí una contraseña nueva", preheader: "El link vence en una hora.", body, footer: "Recibiste este email porque alguien pidió cambiar la contraseña de esta cuenta de RedactIA." }),
+    text: `Pediste cambiar la contraseña de tu cuenta de RedactIA. Elegí una nueva acá (vence en una hora):
+${resetUrl}
+
+Si no lo pediste vos, ignorá este email.`,
+  };
+}

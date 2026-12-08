@@ -83,7 +83,7 @@ export async function renderDesk(main, pub) {
   main.innerHTML = `
     <div class="desk-head">
       <div><span class="kicker">${h.esc(pub.zone || "Redacción")}</span><h1>${h.esc(pub.name)}</h1><a class="small" href="/s/${h.esc(pub.slug)}" target="_blank" rel="noopener" id="publicpage">Página pública ↗</a></div>
-      ${desk.usage ? `<p class="muted small usage">IA este mes: ${desk.usage.requests} ${desk.usage.requests === 1 ? "pedido" : "pedidos"} · USD ${desk.usage.costUsd.toFixed(2)}</p>` : ""}
+      ${desk.usage ? `<p class="muted small usage">IA este mes: ${desk.usage.requests} ${desk.usage.requests === 1 ? "pedido" : "pedidos"} · USD ${desk.usage.costUsd.toFixed(2)}${desk.usage.limitUsd ? ` de ${desk.usage.limitUsd.toFixed(2)}${desk.usage.costUsd >= desk.usage.limitUsd ? " · <b>se llegó al tope</b>" : desk.usage.costUsd >= desk.usage.limitUsd * 0.8 ? " · cerca del tope" : ""}` : ""}</p>` : ""}
     </div>
     ${desk.aiEnabled ? "" : `<div class="notice error">Falta la clave de la IA en el servidor: se puede cargar material, pero no escribir con la IA todavía.</div>`}
     <form class="card" id="material">
