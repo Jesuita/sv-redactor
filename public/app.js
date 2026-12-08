@@ -359,7 +359,33 @@ function renderAccount(main, user) {
       ${passwordFieldHtml({ label: "Contraseña nueva" })}
       <p class="muted small">Al cambiarla se cierra tu sesión en las demás computadoras y celulares.</p>
       <button class="primary" type="submit">Cambiar la contraseña</button>
-    </form>`;
+    </form>
+    ${
+      user.isSuperadmin
+        ? `<form class="card" id="mailcheck">
+      <h2>Emails de RedactIA</h2>
+      <p class="small" id="mailfrom">Revisando…</p>
+      <div id="mailmsg" class="notice"></div>
+      <p class="muted small">Invitaciones, cambiar la contraseña y boletines salen desde esta dirección (EMAIL_FROM en Vercel). Para que lleguen a cualquiera, su dominio tiene que estar verificado en Resend.</p>
+      <button class="secondary" type="submit">Mandarme un email de prueba</button>
+    </form>`
+        : ""
+    }`;
+  const mailCheck = main.querySelector("#mailcheck");
+  if (mailCheck) {
+    api("/api/me/email-check")
+      .then((info) => (main.querySelector("#mailfrom").innerHTML = info.ready ? `Salen desde <b>${esc(info.from)}</b>.` : esc(info.missing)))
+      .catch(() => {});
+    mailCheck.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        const result = await api("/api/me/email-check", { method: "POST", body: {}, button: event.submitter });
+        show(main.querySelector("#mailmsg"), `Listo: Resend lo aceptó y lo mandó a ${result.to}. Si no llega en unos minutos, mirá en spam.`, "ok");
+      } catch (error) {
+        show(main.querySelector("#mailmsg"), error.message);
+      }
+    });
+  }
   const msg = main.querySelector("#msg");
   const nameForm = main.querySelector("#nameform");
   nameForm.addEventListener("submit", async (event) => {

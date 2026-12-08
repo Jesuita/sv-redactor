@@ -99,6 +99,12 @@ test("selling RedactIA by the API: password reset, sites that open the panel, AI
   assert.equal((await call("POST", "/api/password/forgot", { email: "nadie@t.test" })).status, 429, "pocos emails por dirección");
   const cookie = await login("ad@t.test", "una frase nueva bastante larga");
 
+  // --- Probar los emails (solo el superadmin) ---
+  assert.equal((await call("POST", "/api/me/email-check", {}, { cookie })).status, 403);
+  assert.equal((await call("GET", "/api/me/email-check", null, { cookie: bossCookie })).data.ready, true);
+  assert.equal((await call("POST", "/api/me/email-check", {}, { cookie: bossCookie })).data.to, "super@t.test");
+  assert.ok((await mails()).some((item) => item.to[0] === "super@t.test" && /Prueba/.test(item.subject)));
+
   // --- Sitios que abren el panel adentro ---
   const panel = await call("GET", "/__panel");
   assert.match(panel.data.text, /<div id="app"/);

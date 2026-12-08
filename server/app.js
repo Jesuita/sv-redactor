@@ -29,7 +29,7 @@ import { illustrate, missingSlots, photoBank, pixabayCredit } from "./photos.js"
 import { TOPIC_KINDS, proposeTopics, topicMaterialText } from "./topics.js";
 import { MAX_COMMENTS_PER_10_MIN, REACTIONS, cleanComment, visitorHash } from "./opinions.js";
 import { SOCIAL_CHANNELS, cleanSocial, writeSocial } from "./social.js";
-import { emailMissing, emailReady, sendEmail } from "./email.js";
+import { emailMissing, emailReady, senderFor, sendEmail } from "./email.js";
 import {
   MAX_ISSUE_NOTES,
   NEWSLETTER_EVERY_DAYS,
@@ -235,6 +235,31 @@ route("POST", "/api/me/password", async ({ req, body }) => {
   return { ok: true };
 });
 
+/**
+ * El superadmin prueba los emails de RedactIA: le manda uno a su propia dirección y, si falla, muestra lo que dijo Resend
+ * (por ejemplo, que el dominio del remitente no está verificado).
+ */
+route("GET", "/api/me/email-check", async ({ req }) => {
+  const user = await requireUser(req);
+  if (!user.isSuperadmin) fail(403, "Solo el superadmin de RedactIA prueba los emails.");
+  return { ready: emailReady(), missing: emailMissing(), from: senderFor("RedactIA") };
+});
+
+route("POST", "/api/me/email-check", async ({ req }) => {
+  const user = await requireUser(req);
+  if (!user.isSuperadmin) fail(403, "Solo el superadmin de RedactIA prueba los emails.");
+  if (!emailReady()) fail(503, emailMissing());
+  const sent = await sendEmail({
+    to: user.email,
+    fromName: "RedactIA",
+    subject: "Prueba de los emails de RedactIA",
+    html: "<p>Si leés esto, RedactIA puede mandar emails (invitaciones, cambiar la contraseña y boletines).</p>",
+    text: "Si leés esto, RedactIA puede mandar emails (invitaciones, cambiar la contraseña y boletines).",
+  });
+  if (!sent.ok) fail(502, `Resend no lo mandó: ${sent.error}`);
+  return { to: user.email, id: sent.id };
+});
+
 route("POST", "/api/logout", async ({ req, res }) => {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE);
   if (token) await db.deleteSession(hashToken(token));
@@ -269,7 +294,11 @@ route("POST", "/api/password/forgot", async ({ req, body }) => {
     message = buildNoAccountEmail({ loginUrl: `${origin}/` });
   }
   const sent = await sendEmail({ to: email, fromName: "RedactIA", ...message });
-  if (!sent.ok) console.warn("Email de me olvidé la contraseña:", sent.error);
+  // Los dos casos mandan un email, así que avisar que falló no deja saber si la cuenta existe.
+  if (!sent.ok) {
+    console.warn("Email de me olvidé la contraseña:", sent.error);
+    fail(502, "No pudimos mandar el email. Avisale a quien administra RedactIA (desde Mi cuenta puede probar el envío).");
+  }
   return { ok: true };
 });
 
