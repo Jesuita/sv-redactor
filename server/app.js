@@ -102,7 +102,20 @@ const routes = [];
 const route = (method, pattern, handler, { maxBody = MAX_BODY } = {}) => routes.push({ method, pattern: new RegExp(`^${pattern}$`), handler, maxBody });
 const ID = "([0-9a-f-]{36})";
 
-route("GET", "/api/health", async () => ({ ok: true }));
+/**
+ * Para saber si el servidor llega a la base sin entrar a los logs. Solo dice un código corto (nunca la dirección ni la
+ * clave): "sin DATABASE_URL", ENOTFOUND (el servidor no existe o es solo IPv6), 28P01 (clave equivocada), etc.
+ */
+route("GET", "/api/health", async () => {
+  try {
+    if (url.pathname !== "/api/health") await db.ensureSchema();
+    await db.query("select 1");
+    return { ok: true, database: "ok", ai: Boolean(aiConfig()) };
+  } catch (error) {
+    const code = /DATABASE_URL/.test(error.message) ? "sin DATABASE_URL" : String(error.code || error.errno || error.name || "error").slice(0, 40);
+    return { ok: false, database: code, ai: Boolean(aiConfig()) };
+  }
+});
 
 route("GET", "/api/me", async ({ req }) => {
   const user = await currentUser(req);
@@ -426,7 +439,7 @@ export async function handleRequest(req, res) {
   const found = matches.find((item) => item.method === method);
   if (!found) return send(res, 405, { error: "Método no permitido." });
   try {
-    await db.ensureSchema();
+    if (url.pathname !== "/api/health") await db.ensureSchema();
     const body = ["POST", "PUT", "PATCH"].includes(method) ? await readBody(req, found.maxBody) : {};
     const params = url.pathname.match(found.pattern).slice(1);
     const result = await found.handler({ req, res, url, body, params });
