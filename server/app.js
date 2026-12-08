@@ -119,7 +119,9 @@ route("GET", "/api/health", async () => {
       : error instanceof ReferenceError || error instanceof TypeError
         ? `${error.name}: ${error.message} @ ${where}`.slice(0, 200)
         : String(error.code || error.errno || error.name || "error").slice(0, 40);
-    return { ok: false, database: code, ai: Boolean(aiConfig()) };
+    // Solo los nombres (nunca los valores) de las variables parecidas, para ver si hay un error de nombre o de entorno.
+    const seen = Object.keys(process.env).filter((name) => /DATABASE|POSTGRES|SUPABASE|ANTHROPIC|PG/i.test(name)).sort();
+    return { ok: false, database: code, ai: Boolean(aiConfig()), variables: seen, environment: process.env.VERCEL_ENV || "local" };
   }
 });
 

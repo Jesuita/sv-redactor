@@ -19,7 +19,8 @@ export function schemaName(env = process.env) {
 /** La conexión. `options` sirve para las pruebas (otra base u otro esquema). */
 export function getPool(settings = {}) {
   if (pool) return pool;
-  const connectionString = settings.url || process.env.DATABASE_URL;
+  // POSTGRES_URL es la que crea la integración de Supabase en Vercel (el pooler, puerto 6543).
+  const connectionString = settings.url || process.env.DATABASE_URL || process.env.POSTGRES_URL;
   const schema = settings.schema ?? schemaName();
   if (!connectionString) throw new Error("Falta DATABASE_URL.");
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(connectionString);
