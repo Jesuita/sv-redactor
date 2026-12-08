@@ -132,4 +132,4 @@ Decidido el 2026-12-08: RedactIA suma todo lo que el blog de Brykko ya hace bien
 - 2026-12-08: etapa 1 andando en local con la IA simulada (31 pruebas y la de navegador). Falta la clave de Anthropic propia de RedactIA para probarla de verdad.
 - 2026-12-08: etapa 0 en producción (Supabase por el pooler de transacciones, Vercel en gru1). Primer usuario con la pantalla de alta y `SETUP_CODE`; contraseñas con indicador de fuerza.
 - 2026-12-08: vista previa, página pública con `noindex` y archivo con buscador y filtros (41 pruebas y la de navegador).
-- 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (55 pruebas de unidad y API, y la de navegador).
+- 2026-12-08: decidido traer a RedactIA todo lo que el blog de Brykko hace bien (tabla "Lo que trae de Brykko"). Etapa 3a, fotos, andando (48 pruebas de unidad y API, y la de navegador).
