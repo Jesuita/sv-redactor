@@ -29,6 +29,6 @@ async function serveStatic(req, res) {
 }
 
 const port = Number(process.env.PORT) || 3020;
-createServer((req, res) => (String(req.url || "").startsWith("/api/") ? handleRequest(req, res) : serveStatic(req, res))).listen(port, "127.0.0.1", () => {
+createServer((req, res) => (/^\/(api|s)\//.test(String(req.url || "")) ? handleRequest(req, res) : serveStatic(req, res))).listen(port, "127.0.0.1", () => {
   console.log(`RedactIA en http://127.0.0.1:${port}`);
 });

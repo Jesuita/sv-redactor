@@ -48,7 +48,7 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 
 ## Etapas
 
-### 0. Base — hecha en local (2026-12-08); falta el deploy
+### 0. Base — hecha y en producción (2026-12-08, https://sv-redactor.vercel.app)
 
 - Repositorio, servidor, base de datos, pruebas y deploy.
 - Publicaciones y usuarios: cada usuario entra con email y contraseña y trabaja en una o varias publicaciones, como redactor, editor o administrador. Un superadmin de RedactIA crea las publicaciones y ve todas.
@@ -73,6 +73,8 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - El editor escribe (o pega lo que escribió) y la IA ayuda: títulos, copete, corrección, acortar, adaptar a redes.
 
 ### 3. API pública y fotos
+
+- Hecho (2026-12-08): página pública de cada publicación en `/s/{publicación}` (portada con las publicadas, filtro por sección, buscador sin importar tildes, páginas de 12) y `/s/{publicación}/{id}-{título}` con la nota; por ahora con `noindex` para no competir con el sitio que la publicación ya tiene. Las fotos se ven sin sesión solo si están en una nota publicada. "Vista previa" en el editor con el mismo diseño (`public/article-view.js`), y la pestaña "Archivo" del panel: todas las notas con buscador y filtros por estado, sección, autor y fechas.
 
 - API para los sitios: notas publicadas, una nota, secciones. Con clave por publicación.
 - Fotos: las del material primero; los bancos (Pixabay) solo si no hay. Unsplash queda afuera hasta revisar sus condiciones para un servicio de terceros.
@@ -106,3 +108,5 @@ El blog de Brykko escribe notas largas que no pierden vigencia y saca los datos 
 - 2026-12-08: plan inicial. Suban El Volumen lo usa un equipo; su WordPress no se conecta (se saca esa etapa).
 - 2026-12-08: etapa 0 andando en local, con pruebas de unidad, de la API y de navegador.
 - 2026-12-08: etapa 1 andando en local con la IA simulada (31 pruebas y la de navegador). Falta la clave de Anthropic propia de RedactIA para probarla de verdad.
+- 2026-12-08: etapa 0 en producción (Supabase por el pooler de transacciones, Vercel en gru1). Primer usuario con la pantalla de alta y `SETUP_CODE`; contraseñas con indicador de fuerza.
+- 2026-12-08: vista previa, página pública con `noindex` y archivo con buscador y filtros (41 pruebas y la de navegador).

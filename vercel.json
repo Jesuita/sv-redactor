@@ -7,6 +7,7 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.js" },
-    { "source": "/((?!api/)[^.]*)", "destination": "/index.html" }
+    { "source": "/s/:path*", "destination": "/api/index.js?__path=/s/:path*" },
+    { "source": "/((?!api/|s/)[^.]*)", "destination": "/index.html" }
   ]
 }

@@ -184,7 +184,7 @@ try {
   await carla.click("button[type=submit]");
   await carla.waitForSelector("h1:has-text('Diario del Valle')");
   check((await carla.locator("h2:has-text('Nuevo material')").count()) === 1, "Carla entra a la redacción");
-  check((await carla.locator(".tabs a").count()) === 1, "una redactora no ve Configuración ni Equipo");
+  check((await carla.locator(".tabs a").allTextContents()).join(",") === "Redacción,Archivo", "una redactora ve Redacción y Archivo, no Configuración ni Equipo");
   check((await carla.locator(".usage").count()) === 0, "una redactora no ve los costos de la IA");
   const deskUrl = carla.url();
   await carla.goto(deskUrl.replace("/inicio", "/equipo"));
@@ -272,11 +272,63 @@ try {
   const copiedNote = await page.evaluate(() => navigator.clipboard.readText());
   check(copiedNote.includes("Corte de luz el martes en barrio Sur, de 8 a 12") && copiedNote.includes("Qué se sabe"), "copiar la nota");
   await shot(page, "07-nota-publicada");
+
+  // Vista previa: la nota como en la página pública, con lo que está escrito en el editor.
+  await page.fill("#kicker", "Servicios");
+  await page.click("#preview");
+  await page.waitForSelector(".preview-overlay .rx-title");
+  check((await page.textContent(".preview-overlay .rx-title")) === "Corte de luz el martes en barrio Sur, de 8 a 12" && (await page.textContent(".preview-overlay .rx-kicker")) === "Servicios", "vista previa con lo que está en el editor");
+  check((await page.locator(".preview-overlay .rx-cover img").count()) === 1 && (await page.locator(".preview-overlay .rx-body h2").count()) >= 1, "vista previa: portada y subtítulos");
+  await shot(page, "07b-vista-previa");
+  await page.keyboard.press("Escape");
+  check((await page.locator(".preview-overlay").count()) === 0, "la vista previa se cierra con Escape");
+  await page.click("#save");
+  await page.waitForSelector("text=la nota quedó guardada");
+  const publicUrl = await page.getAttribute(".public-link a", "href");
+  check(/^\/s\/[a-z0-9-]+\/[0-9a-f-]{36}-corte-de-luz/.test(publicUrl || ""), "la nota publicada dice dónde verla");
   await page.click(".tabs >> text=Redacción");
   await page.waitForSelector(".list-card:has-text('Publicadas') .items li");
   check((await page.textContent(".list-card:has-text('Publicadas')")).includes("publicó Súper"), "la lista dice quién publicó");
   check((await page.textContent(".usage")).includes("2 pedidos"), "cada pedido a la IA se cuenta");
   await shot(page, "08-redaccion");
+
+  // El archivo: buscador y filtros.
+  await page.click(".tabs >> text=Archivo");
+  await page.waitForSelector(".archive-item");
+  check((await page.locator(".archive-item").count()) === 1 && (await page.locator(".archive-item .archive-public").count()) === 1, "el archivo lista las notas y la publicada tiene su link");
+  check(await page.locator("#more").isHidden(), "sin más notas no aparece «Ver más»");
+  await page.fill("#aq", "LUZ martes");
+  await page.click("#filters button[type=submit]");
+  await page.waitForURL(/archivo\?q=LUZ/);
+  await page.waitForSelector("#count:has-text('1 nota')");
+  check(true, "buscar en el archivo (sin importar mayúsculas)");
+  await page.selectOption("#aestado", "draft");
+  await page.click("#filters button[type=submit]");
+  await page.waitForSelector("#count:has-text('No hay notas')");
+  check((await page.locator(".archive-item").count()) === 0, "filtrar por estado");
+  await page.click("#clear");
+  await page.waitForURL(/archivo$/);
+  await page.waitForSelector(".archive-item");
+  check((await page.inputValue("#aq")) === "", "limpiar los filtros");
+  await shot(page, "08b-archivo");
+
+  // La página pública, sin sesión: la portada, el buscador y la nota, con noindex.
+  const visitor = watch(await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage(), "lector");
+  const home = await visitor.goto(BASE + publicUrl.split("/").slice(0, 3).join("/"));
+  check(home.status() === 200 && (await home.headerValue("x-robots-tag")) === "noindex, nofollow", "la página pública responde, con noindex");
+  await visitor.waitForSelector(".rx-card");
+  check((await visitor.textContent(".rx-card-title")) === "Corte de luz el martes en barrio Sur, de 8 a 12", "la portada muestra la nota publicada");
+  await shot(visitor, "09-pagina-publica");
+  await visitor.fill(".rx-search input[name=q]", "panaderia");
+  await visitor.click(".rx-search button");
+  await visitor.waitForSelector(".rx-empty");
+  check(true, "buscar en la página pública");
+  await visitor.goto(BASE + publicUrl);
+  await visitor.waitForSelector(".rx-title");
+  check((await visitor.textContent(".rx-kicker")) === "Servicios", "la nota pública tiene lo último guardado");
+  check(await visitor.$eval(".rx-cover img", (img) => img.complete && img.naturalWidth > 0), "la foto de portada se ve sin sesión");
+  await shot(visitor, "10-nota-publica");
+  await visitor.context().close();
 
   // Publicada: la redactora ya no la puede cambiar.
   await carla.goto(noteUrl);

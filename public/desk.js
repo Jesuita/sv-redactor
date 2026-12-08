@@ -3,6 +3,8 @@
  * de cada nota. Lo llama app.js con sus ayudantes (api, esc, go, show).
  */
 
+import { articleHtml as previewHtml } from "./article-view.js";
+
 let h; // { api, esc, go, show }
 export const setHelpers = (helpers) => (h = helpers);
 
@@ -78,7 +80,7 @@ export async function renderDesk(main, pub) {
   const formatOptions = Object.entries(desk.formats).map(([id, item]) => `<option value="${id}">${h.esc(item.label)} (${h.esc(item.words.split(",")[0].split(";")[0])})</option>`).join("");
   main.innerHTML = `
     <div class="desk-head">
-      <div><span class="kicker">${h.esc(pub.zone || "Redacción")}</span><h1>${h.esc(pub.name)}</h1></div>
+      <div><span class="kicker">${h.esc(pub.zone || "Redacción")}</span><h1>${h.esc(pub.name)}</h1><a class="small" href="/s/${h.esc(pub.slug)}" target="_blank" rel="noopener" id="publicpage">Página pública ↗</a></div>
       ${desk.usage ? `<p class="muted small usage">IA este mes: ${desk.usage.requests} ${desk.usage.requests === 1 ? "pedido" : "pedidos"} · USD ${desk.usage.costUsd.toFixed(2)}</p>` : ""}
     </div>
     ${desk.aiEnabled ? "" : `<div class="notice error">Falta la clave de la IA en el servidor: se puede cargar material, pero no escribir con la IA todavía.</div>`}
@@ -285,7 +287,7 @@ export function articleText(article) {
 export async function renderArticle(main, pub, id) {
   main.innerHTML = `<p class="loading">Cargando la nota…</p>`;
   const [data, desk] = await Promise.all([h.api(`/api/publications/${pub.id}/articles/${id}`), h.api(`/api/publications/${pub.id}/desk`)]);
-  const { article, material, canEdit, statuses } = data;
+  const { article, material, canEdit, statuses, publicUrl } = data;
   const dis = canEdit ? "" : "disabled";
   const photos = (material?.files || []).filter((file) => file.mime.startsWith("image/"));
   const chosen = new Map(article.photos.map((photo, index) => [photo.fileId, { ...photo, index }]));
@@ -298,6 +300,7 @@ export async function renderArticle(main, pub, id) {
       <span class="status ${STATUS_CLASS[article.status]}">${STATUS_LABELS[article.status]}</span>
       <span class="muted small">Escribió ${h.esc(article.author || "la IA")}${article.reviewer ? ` · publicó ${h.esc(article.reviewer)}` : ""} · ${ago(article.updatedAt)}${article.ai ? ` · IA: USD ${Number(article.ai.costUsd || 0).toFixed(2)}` : ""}</span>
     </div>
+    ${publicUrl ? `<p class="small public-link">Publicada en <a href="${h.esc(publicUrl)}" target="_blank" rel="noopener">la página pública ↗</a></p>` : ""}
     <div id="msg" class="notice"></div>
     <form id="article" class="editor">
       <div class="card">
@@ -353,6 +356,7 @@ export async function renderArticle(main, pub, id) {
         ${canEdit ? `<button class="primary" type="submit" id="save">Guardar</button>` : ""}
         ${statuses.map((to) => { const action = statusAction(article.status, to); return `<button class="${action.kind}" type="button" data-status="${to}">${action.label}</button>`; }).join("")}
         <span class="spacer"></span>
+        <button class="secondary" type="button" id="preview">Vista previa</button>
         <button class="secondary" type="button" id="copy">Copiar la nota</button>
       </div>
     </form>
@@ -449,6 +453,8 @@ function wireArticle(main, pub, article) {
     })
   );
 
+  main.querySelector("#preview").addEventListener("click", () => openPreview(pub, { ...article, ...collect() }));
+
   main.querySelector("#copy").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     const current = { ...article, ...collect() };
@@ -485,4 +491,26 @@ function wireArticle(main, pub, article) {
     if (!revise.instruction.value.trim()) return h.show(msg, "Escribí qué cambio querés.");
     ask({ instruction: revise.instruction.value }, event.submitter);
   });
+}
+
+/** La nota como se va a ver publicada (el mismo diseño que la página pública), en una ventana encima del editor. */
+export function openPreview(pub, article) {
+  document.querySelector(".preview-overlay")?.remove();
+  const overlay = document.createElement("div");
+  overlay.className = "preview-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "Vista previa");
+  overlay.innerHTML = `<div class="preview-bar"><b>Vista previa</b><span class="muted small">Así se ve en la página pública${article.status === "published" ? "" : " cuando se publique"}.</span><span class="spacer"></span><button class="secondary" type="button" data-close>Cerrar</button></div>
+    <div class="preview-page">${previewHtml(article, { pub, photoUrl: fileUrl })}</div>`;
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (event) => event.key === "Escape" && close();
+  overlay.querySelector("[data-close]").addEventListener("click", close);
+  overlay.addEventListener("click", (event) => event.target === overlay && close());
+  document.addEventListener("keydown", onKey);
+  document.body.append(overlay);
+  overlay.querySelector("[data-close]").focus();
 }

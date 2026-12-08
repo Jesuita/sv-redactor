@@ -614,3 +614,103 @@ export async function aiUsage(publicationId, now = new Date()) {
   const { rows } = await query("select requests, cost_usd::float as cost from ai_usage where publication_id = $1 and month = $2", [publicationId, usageMonth(now)]);
   return { month: usageMonth(now), requests: rows[0]?.requests || 0, costUsd: Number((rows[0]?.cost || 0).toFixed(2)) };
 }
+
+// ---------- Archivo y página pública ----------
+
+// Para buscar sin importar mayúsculas ni tildes ("politica" encuentra "Política").
+const FOLD = (expr) => `translate(lower(${expr}), 'áéíóúüñàèìòù', 'aeiouunaeiou')`;
+
+export const foldText = (value) => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/**
+ * Busca notas de una publicación. `q`: palabras (todas tienen que estar en volanta, título, copete o cuerpo).
+ * Filtros: status (o "all" sin las descartadas, "any" con todas), section, authorId, from/to (fechas AAAA-MM-DD,
+ * de publicación si está publicada, si no de la última edición). Devuelve { items, total }.
+ */
+export async function searchArticles(publicationId, { q = "", status = "all", section = "", authorId = "", from = "", to = "", limit = 30, offset = 0, withBody = false } = {}) {
+  const where = ["a.publication_id = $1"];
+  const params = [publicationId];
+  const add = (sql, value) => {
+    params.push(value);
+    where.push(sql.replace("$?", `$${params.length}`));
+  };
+  if (status === "all") where.push("a.status <> 'discarded'");
+  else if (status !== "any") add("a.status = $?", status);
+  if (section) add("a.section = $?", section);
+  if (isUuid(authorId)) add("a.author_id = $?::uuid", authorId);
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (day.test(from)) add("coalesce(a.published_at, a.updated_at) >= ($?::date at time zone 'America/Argentina/Buenos_Aires')", from);
+  if (day.test(to)) add("coalesce(a.published_at, a.updated_at) < (($?::date + 1) at time zone 'America/Argentina/Buenos_Aires')", to);
+  const words = foldText(q).split(/\s+/).filter((word) => word.length >= 2).slice(0, 8);
+  // Los comodines de LIKE (% _ \) que escriba la persona se buscan como texto.
+  const literal = (word) => word.replace(/[%_\\]/g, (char) => "\\" + char);
+  for (const word of words) add(`${FOLD("a.kicker || ' ' || a.title || ' ' || a.summary || ' ' || a.body")} like $?`, `%${literal(word)}%`);
+  const filter = where.join(" and ");
+  const [{ rows }, count] = await Promise.all([
+    query(
+      `select a.id::text, a.status, a.format, a.section, a.kicker, a.title, a.summary, a.photos, a.to_confirm, a.updated_at, a.published_at, a.created_at,
+              a.author_id::text, coalesce(au.name, '') as author, coalesce(re.name, '') as reviewer${withBody ? ", a.body" : ""}
+         ${ARTICLE_JOINS}
+        where ${filter}
+        order by coalesce(a.published_at, a.updated_at) desc
+        limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, Math.min(Math.max(Number(limit) || 30, 1), 100), Math.max(Number(offset) || 0, 0)]
+    ),
+    query(`select count(*)::int as n ${ARTICLE_JOINS} where ${filter}`, params),
+  ]);
+  return {
+    total: count.rows[0].n,
+    items: rows.map((row) => ({
+      id: row.id,
+      status: row.status,
+      format: row.format,
+      section: row.section,
+      kicker: row.kicker,
+      title: row.title,
+      summary: row.summary,
+      photos: row.photos || [],
+      cover: row.photos?.[0]?.fileId || null,
+      pending: (row.to_confirm || []).filter((item) => !item.done).length,
+      authorId: row.author_id,
+      author: row.author,
+      reviewer: row.reviewer,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      publishedAt: row.published_at,
+      ...(withBody ? { body: row.body } : {}),
+    })),
+  };
+}
+
+/** Quiénes escribieron notas en la publicación (para el filtro por autor). */
+export async function listAuthors(publicationId) {
+  const { rows } = await query(
+    `select distinct u.id::text, u.name from articles a join users u on u.id = a.author_id where a.publication_id = $1 order by u.name`,
+    [publicationId]
+  );
+  return rows;
+}
+
+export async function findPublicationBySlug(slug) {
+  const { rows } = await query(`select ${PUBLICATION_COLUMNS} from publications where slug = $1`, [String(slug || "")]);
+  return toPublication(rows[0]);
+}
+
+/** Una nota publicada (para la página pública), o null. */
+export async function findPublishedArticle(publicationId, id) {
+  const article = await findArticle(publicationId, id);
+  return article?.status === "published" ? article : null;
+}
+
+/** Una foto que se puede mostrar en público: solo si está en una nota publicada de su publicación. */
+export async function findPublicFile(fileId) {
+  if (!isUuid(fileId)) return null;
+  const { rows } = await query(
+    `select f.id::text, f.mime, f.name, f.data from material_files f
+      where f.id = $1 and f.mime like 'image/%'
+        and exists (select 1 from articles a where a.publication_id = f.publication_id and a.status = 'published'
+                     and a.photos @> jsonb_build_array(jsonb_build_object('fileId', f.id::text)))`,
+    [fileId]
+  );
+  return rows[0] || null;
+}

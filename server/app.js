@@ -22,6 +22,7 @@ import { LANGUAGES, ROLES, ROLE_LABELS, can, cleanEmail, cleanName, cleanPublica
 import { FORMATS, QUICK_CHANGES, reviseArticle, writeFromMaterial } from "./ai.js";
 import { MAX_FILES, STATUS_LABELS, canEdit, canTransition, cleanArticle, cleanUpload } from "./desk.js";
 import { cleanLinks, readLink } from "./links.js";
+import { articlePath, handleSite } from "./site.js";
 
 const MAX_BODY = 1_000_000;
 const limiter = createLoginLimiter();
@@ -466,7 +467,8 @@ route("GET", `${P}/articles/${ID}`, async ({ req, params }) => {
   const article = await articleOr404(params[0], params[1]);
   const material = article.materialId ? await db.findMaterial(params[0], article.materialId) : null;
   const statuses = Object.keys(STATUS_LABELS).filter((to) => canTransition({ role, from: article.status, to, isAuthor: article.authorId === user.id }));
-  return { article, material, canEdit: canEdit(role, article.status), statuses };
+  const publication = await db.findPublication(params[0]);
+  return { article, material, canEdit: canEdit(role, article.status), statuses, publicUrl: article.status === "published" ? articlePath(publication, article) : null };
 });
 
 route("PUT", `${P}/articles/${ID}`, async ({ req, params, body }) => {
@@ -503,6 +505,27 @@ route("POST", `${P}/articles/${ID}/revise`, async ({ req, params, body }) => {
   return { article: await db.updateArticle(params[0], current.id, { ...current, ...result.article, ai }) };
 });
 
+/** El archivo de la redacción: notas con buscador y filtros (estado, sección, autor, fechas). */
+route("GET", `${P}/articles`, async ({ req, params, url }) => {
+  await deskContext(req, params[0]);
+  const get = (name) => String(url.searchParams.get(name) || "").trim();
+  const status = ["draft", "review", "published", "discarded", "all", "any"].includes(get("status")) ? get("status") : "all";
+  const offset = Math.max(0, Number(get("offset")) || 0);
+  const [result, authors, publication] = await Promise.all([
+    db.searchArticles(params[0], { q: get("q").slice(0, 100), status, section: get("section"), authorId: get("author"), from: get("from"), to: get("to"), limit: 30, offset }),
+    offset ? null : db.listAuthors(params[0]),
+    db.findPublication(params[0]),
+  ]);
+  return { ...result, authors, items: result.items.map((item) => ({ ...item, publicUrl: item.status === "published" ? articlePath(publication, item) : null })) };
+});
+
+/** Las fotos de las notas publicadas, para la página pública (sin sesión). Las demás no se pueden ver así. */
+route("GET", `/api/public/files/${ID}`, async ({ params }) => {
+  const file = await db.findPublicFile(params[0]);
+  if (!file) fail(404, "No encontré esa foto.");
+  return { raw: file.data, headers: { "content-type": file.mime, "content-length": file.data.length, "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } };
+});
+
 route("GET", `/api/files/${ID}`, async ({ req, params }) => {
   const user = await requireUser(req);
   const file = await db.findFile(params[0]);
@@ -522,6 +545,17 @@ route("GET", `/api/files/${ID}`, async ({ req, params }) => {
 export async function handleRequest(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const method = req.method || "GET";
+  if (url.pathname.startsWith("/s/") && method === "GET") {
+    try {
+      await db.ensureSchema();
+      await handleSite(req, res, url);
+    } catch (error) {
+      console.error(`[GET ${url.pathname}]`, error);
+      res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
+      res.end("<!DOCTYPE html><title>Error</title><p>Algo falló de nuestro lado. Probá de nuevo.</p>");
+    }
+    return;
+  }
   const matches = routes.filter((item) => item.pattern.test(url.pathname));
   if (!matches.length) return send(res, 404, { error: "No existe esa dirección." });
   const found = matches.find((item) => item.method === method);

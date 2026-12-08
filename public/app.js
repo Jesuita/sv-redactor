@@ -2,10 +2,11 @@
  * El panel de RedactIA (etapa 0): entrar, aceptar una invitación, elegir la publicación, su configuración y su equipo.
  * Sin frameworks: cada pantalla arma su HTML (con todo lo que viene de afuera escapado) y engancha sus eventos.
  *
- * Direcciones: /aceptar?token=…  ·  /nueva (superadmin)  ·  /p/{publicación}/{inicio|configuracion|equipo}
+ * Direcciones: /aceptar?token=…  ·  /nueva (superadmin)  ·  /p/{publicación}/{inicio|archivo|configuracion|equipo}
  *             /p/{publicación}/nota/{id}  ·  /p/{publicación}/material/{id}  (la redacción: public/desk.js)
  */
 
+import { renderArchive, setArchiveHelpers } from "./archive.js";
 import { renderArticle, renderDesk, renderMaterial, setHelpers } from "./desk.js";
 import { passwordFieldHtml, wirePasswordField } from "./password-field.js";
 
@@ -81,7 +82,7 @@ async function render() {
       return await renderShell(null, "vacio");
     }
     const sub = match[3] && ["nota", "material"].includes(match[2]) ? match[3] : null;
-    const tab = sub ? match[2] : ["inicio", "configuracion", "equipo"].includes(match[2]) ? match[2] : "inicio";
+    const tab = sub ? match[2] : ["inicio", "archivo", "configuracion", "equipo"].includes(match[2]) ? match[2] : "inicio";
     if (["configuracion", "equipo"].includes(tab) && pub.role !== "admin") return go(`/p/${pub.id}/inicio`, { replace: true });
     return await renderShell(pub, tab, sub);
   } catch (error) {
@@ -213,7 +214,7 @@ function renderShell(pub, tab, sub = null) {
   document.title = `${pub ? pub.name : "RedactIA"} · RedactIA`;
   const options = publications.map((item) => `<option value="${item.id}"${item.id === pub?.id ? " selected" : ""}>${esc(item.name)}</option>`).join("");
   const tabs = pub
-    ? [["inicio", "Redacción"], ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["equipo", "Equipo"]] : [])]
+    ? [["inicio", "Redacción"], ["archivo", "Archivo"], ...(pub.role === "admin" ? [["configuracion", "Configuración"], ["equipo", "Equipo"]] : [])]
         .map(([id, label]) => `<a href="/p/${pub.id}/${id}" data-go${id === tab || (id === "inicio" && sub) ? ' aria-current="page"' : ""}>${label}</a>`)
         .join("")
     : "";
@@ -240,6 +241,7 @@ function renderShell(pub, tab, sub = null) {
   if (tab === "vacio") return renderEmpty(main, user);
   if (tab === "configuracion") return renderPublicationForm(main, pub);
   if (tab === "equipo") return renderTeam(main, pub);
+  if (tab === "archivo") return renderArchive(main, pub);
   if (tab === "nota") return renderArticle(main, pub, sub);
   if (tab === "material") return renderMaterial(main, pub, sub);
   return renderDesk(main, pub);
@@ -509,4 +511,5 @@ async function renderTeam(main, pub) {
 }
 
 setHelpers({ api, esc, go, show });
+setArchiveHelpers({ api, esc, go, show });
 render();

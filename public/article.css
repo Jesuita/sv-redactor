@@ -1,0 +1,55 @@
+/* La nota como en un diario: vista previa del panel y página pública (public/article-view.js). */
+.rx-article { max-width: 720px; margin: 0 auto; color: #1c1b19; font-family: Georgia, "Times New Roman", serif; }
+.rx-kickers { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: .6rem; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.rx-section { display: inline-block; background: var(--rx-section, #57606a); color: #fff; font-size: .75rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: .2rem .55rem; border-radius: 3px; text-decoration: none; }
+.rx-kicker { font-size: .8rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #6b6760; }
+.rx-title { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.12; margin: 0 0 .8rem; letter-spacing: -.01em; }
+.rx-summary { font-size: 1.22rem; line-height: 1.45; color: #3d3a35; margin: 0 0 1rem; }
+.rx-byline { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .875rem; color: #6b6760; margin: 0 0 1.4rem; padding-bottom: 1rem; border-bottom: 1px solid #e4e0d8; }
+.rx-figure { margin: 1.6rem 0; }
+.rx-figure img { width: 100%; height: auto; display: block; border-radius: 4px; background: #f1eee8; }
+.rx-figure figcaption { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: .85rem; color: #6b6760; margin-top: .45rem; line-height: 1.4; }
+.rx-cover { margin-top: 0; }
+.rx-body { font-size: 1.12rem; line-height: 1.7; }
+.rx-body p { margin: 0 0 1.1rem; }
+.rx-body > p:first-child::first-letter { float: left; font-size: 3.4em; line-height: .85; padding: .08em .1em 0 0; font-weight: 700; }
+.rx-body h2 { font-size: 1.4rem; line-height: 1.25; margin: 2rem 0 .8rem; }
+
+/* La página pública */
+.rx-site { margin: 0; background: #faf8f4; color: #1c1b19; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.rx-site a { color: inherit; }
+.rx-masthead { background: #fff; border-bottom: 3px solid #1c1b19; text-align: center; padding: 1.4rem 1rem .9rem; }
+.rx-masthead a { text-decoration: none; }
+.rx-masthead .rx-name { font-family: Georgia, "Times New Roman", serif; font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 700; letter-spacing: -.02em; line-height: 1; }
+.rx-masthead .rx-zone { display: block; color: #6b6760; font-size: .85rem; margin-top: .35rem; text-transform: uppercase; letter-spacing: .08em; }
+.rx-nav { display: flex; gap: .3rem; justify-content: center; flex-wrap: wrap; padding: .6rem 1rem; background: #fff; border-bottom: 1px solid #e4e0d8; }
+.rx-nav a { padding: .3rem .7rem; border-radius: 999px; text-decoration: none; font-size: .875rem; font-weight: 600; color: #3d3a35; }
+.rx-nav a[aria-current="page"] { background: #1c1b19; color: #fff; }
+.rx-main { max-width: 1080px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.rx-search { display: flex; gap: .5rem; max-width: 560px; margin: 0 auto 1.5rem; }
+.rx-search input { flex: 1; font: inherit; padding: .6rem .8rem; border: 1px solid #cfcac0; border-radius: 6px; background: #fff; }
+.rx-search button { font: inherit; font-weight: 600; padding: .6rem 1rem; border: 0; border-radius: 6px; background: #1c1b19; color: #fff; cursor: pointer; }
+.rx-results { text-align: center; color: #6b6760; margin: -0.6rem 0 1.2rem; }
+.rx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1.2rem; }
+.rx-card { display: flex; flex-direction: column; background: #fff; border: 1px solid #e4e0d8; border-radius: 8px; overflow: hidden; text-decoration: none; }
+.rx-card:hover .rx-card-title { text-decoration: underline; }
+.rx-card img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #f1eee8; }
+.rx-card-body { display: grid; gap: .35rem; padding: .9rem 1rem 1.1rem; }
+.rx-card .rx-kickers { margin: 0; }
+.rx-card-title { font-family: Georgia, "Times New Roman", serif; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.rx-card-summary { color: #3d3a35; font-size: .95rem; }
+.rx-card-date { color: #6b6760; font-size: .8rem; }
+.rx-grid .rx-card:first-child { grid-column: 1 / -1; }
+@media (min-width: 760px) {
+  .rx-grid .rx-card:first-child { flex-direction: row; }
+  .rx-grid .rx-card:first-child img { width: 58%; aspect-ratio: auto; min-height: 320px; }
+  .rx-grid .rx-card:first-child .rx-card-title { font-size: 1.9rem; }
+  .rx-grid .rx-card:first-child .rx-card-body { align-content: center; padding: 1.5rem; }
+}
+.rx-pages { display: flex; justify-content: center; gap: 1rem; margin-top: 2rem; }
+.rx-pages a { font-weight: 600; }
+.rx-empty { text-align: center; color: #6b6760; padding: 3rem 1rem; }
+.rx-back { display: inline-block; margin: 0 0 1.2rem; font-weight: 600; text-decoration: none; }
+.rx-footer { text-align: center; color: #6b6760; font-size: .8rem; padding: 2rem 1rem; border-top: 1px solid #e4e0d8; }
+.rx-footer a { color: #6b6760; }
+.rx-site .rx-article { background: #fff; padding: 2rem clamp(1rem, 4vw, 2.5rem); border-radius: 8px; border: 1px solid #e4e0d8; }
